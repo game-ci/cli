@@ -1,17 +1,16 @@
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip git \
     && rm -rf /var/lib/apt/lists/*
-ARG ROKIT_VERSION=1.2.0
-ENV ROKIT_HOME=/opt/rokit
-ENV PATH=/opt/rokit/bin:$PATH
-WORKDIR /opt/roblox-toolchain
-COPY rokit.toml .
-RUN curl --fail --silent --show-error --location \
-    "https://github.com/rojo-rbx/rokit/releases/download/v${ROKIT_VERSION}/rokit-${ROKIT_VERSION}-linux-x86_64.zip" \
-    -o /tmp/rokit.zip \
-    && mkdir -p "$ROKIT_HOME/bin" \
-    && unzip /tmp/rokit.zip -d "$ROKIT_HOME/bin" \
-    && rm /tmp/rokit.zip \
-    && rokit install --no-trust-check \
-    && rojo --version && stylua --version && selene --version && wally --version
+RUN set -eu; \
+    for asset in \
+      rojo-rbx/rojo/releases/download/v7.5.1/rojo-7.5.1-linux-x86_64.zip \
+      JohnnyMorganz/StyLua/releases/download/v2.0.2/stylua-linux-x86_64.zip \
+      Kampfkarren/selene/releases/download/0.28.0/selene-0.28.0-linux.zip \
+      UpliftGames/wally/releases/download/v0.3.2/wally-v0.3.2-linux.zip; do \
+        curl -fsSL "https://github.com/$asset" -o /tmp/tool.zip; \
+        unzip -o /tmp/tool.zip -d /usr/local/bin; \
+        rm /tmp/tool.zip; \
+    done; \
+    chmod +x /usr/local/bin/rojo /usr/local/bin/stylua /usr/local/bin/selene /usr/local/bin/wally; \
+    rojo --version && stylua --version && selene --version && wally --version
 WORKDIR /workspace
