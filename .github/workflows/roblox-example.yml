@@ -1,0 +1,46 @@
+name: Roblox example
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      cloud:
+        description: Publish to the private test place and run engine tests
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - uses: CompeyDev/setup-rokit@v0.1.2
+        with:
+          path: test-projects/roblox-minimal
+      - run: bun run --conditions=bun src/index.ts validate test-projects/roblox-minimal
+      - run: bun run --conditions=bun src/index.ts build test-projects/roblox-minimal --output-path build/place.rbxl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: roblox-place
+          path: build/place.rbxl
+          if-no-files-found: error
+      - name: Publish and test the private place
+        if: github.event_name == 'workflow_dispatch' && inputs.cloud && github.ref_name == github.event.repository.default_branch
+        env:
+          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+          UNIVERSE: ${{ vars.ROBLOX_TEST_UNIVERSE_ID }}
+          PLACE: ${{ vars.ROBLOX_TEST_PLACE_ID }}
+        run: |
+          bun run --conditions=bun src/index.ts deploy roblox build/place.rbxl --universe-id "$UNIVERSE" --place-id "$PLACE" --publish-result build/publish.json
+          version=$(jq -er '.versionNumber | tostring | select(test("^[1-9][0-9]*$"))' build/publish.json)
+          bun run --conditions=bun src/index.ts test --engine roblox --universe-id "$UNIVERSE" --place-id "$PLACE" --place-version "$version" --script-file test-projects/roblox-minimal/smoke.luau --junit-path build/roblox-tests.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: roblox-test-report
+          path: build/roblox-tests.*
+          if-no-files-found: ignore

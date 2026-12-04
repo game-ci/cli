@@ -22,6 +22,10 @@ export class CliCommands {
   public async registerAll() {
     await this.configCommand();
     await this.testCommand();
+    this.yargs.command("validate [projectPath]", "Validate project source", (yargs: YargsInstance) => {
+      ProjectOptions.preConfigure(yargs);
+      this.register(yargs);
+    });
     await this.buildCommand();
     await this.activateCommand();
     await this.returnLicenseCommand();

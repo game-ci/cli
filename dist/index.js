@@ -51930,7 +51930,8 @@ function initEngine(engine, enginePlugin) {
     const builtinEngines = {
       unity: UnityPlugin,
       godot: GodotPlugin,
-      unreal: UnrealPlugin
+      unreal: UnrealPlugin,
+      roblox: { name: "roblox", cacheFolders: ["Packages", "ServerPackages"] }
     };
     if (engine in builtinEngines) {
       currentEngine = builtinEngines[engine];
@@ -264480,6 +264481,10 @@ class CliCommands {
   async registerAll() {
     await this.configCommand();
     await this.testCommand();
+    this.yargs.command("validate [projectPath]", "Validate project source", (yargs) => {
+      ProjectOptions.preConfigure(yargs);
+      this.register(yargs);
+    });
     await this.buildCommand();
     await this.activateCommand();
     await this.returnLicenseCommand();
@@ -268291,6 +268296,152 @@ var unrealPlugin = {
   ]
 };
 
+// src/plugin/builtin/roblox-plugin.ts
+import { spawnSync as spawnSync3 } from "node:child_process";
+import { existsSync as existsSync7, mkdirSync as mkdirSync4, readFileSync as readFileSync9, statSync as statSync5, writeFileSync as writeFileSync4 } from "node:fs";
+import { dirname as dirname5, resolve as resolve6 } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+function run(tool, args, cwd) {
+  const result = spawnSync3(tool, args, { cwd, stdio: "inherit" });
+  if (result.error)
+    throw new Error(`Could not run ${tool}: ${result.error.message}`);
+  if (result.status !== 0)
+    throw new Error(`${tool} failed (${result.status ?? result.signal})`);
+}
+function id(value, option) {
+  if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) {
+    throw new Error(`Supply a numeric --${option}.`);
+  }
+  return value;
+}
+async function cloud(path, body, contentType = "application/json") {
+  const key = process.env.ROBLOX_API_KEY?.trim();
+  if (!key)
+    throw new Error("Set ROBLOX_API_KEY to an Open Cloud API key.");
+  const response = await fetch(`https://apis.roblox.com/${path}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "x-api-key": key, "content-type": contentType },
+    body,
+    redirect: "error",
+    signal: AbortSignal.timeout(30000)
+  });
+  if (!response.ok)
+    throw new Error(`Roblox Open Cloud returned HTTP ${response.status} for ${path}`);
+  return response.json();
+}
+
+class RobloxCommand extends CommandBase {
+  operation;
+  constructor(operation) {
+    super(operation);
+    this.operation = operation;
+  }
+  async configureOptions(yargs) {
+    if (this.operation !== "deploy")
+      await ProjectOptions.configure(yargs);
+    if (this.operation === "build") {
+      yargs.option("output-path", { type: "string", default: "build/place.rbxl" });
+    }
+    if (this.operation === "test" || this.operation === "deploy") {
+      yargs.option("universe-id", { type: "string", demandOption: true });
+      yargs.option("place-id", { type: "string", demandOption: true });
+    }
+    if (this.operation === "test") {
+      yargs.option("place-version", { type: "string" });
+      yargs.option("script-file", { type: "string", demandOption: true });
+      yargs.option("report-path", { type: "string", default: "build/roblox-tests.json" });
+      yargs.option("junit-path", { type: "string" });
+    }
+    if (this.operation === "deploy")
+      yargs.option("publish-result", { type: "string" });
+  }
+  async execute(options) {
+    const project = resolve6(String(options.projectPath || "."));
+    if (this.operation === "build" || this.operation === "validate") {
+      const cwd = statSync5(project).isDirectory() ? project : dirname5(project);
+      if (this.operation === "validate") {
+        run("stylua", ["--check", "."], cwd);
+        run("selene", ["."], cwd);
+      } else {
+        const output = resolve6(String(options.outputPath || "build/place.rbxl"));
+        mkdirSync4(dirname5(output), { recursive: true });
+        run("rojo", ["build", project, "-o", output], cwd);
+      }
+      return true;
+    }
+    const universe = id(options.universeId, "universe-id");
+    const place = id(options.placeId, "place-id");
+    const target = `universes/${universe}/places/${place}`;
+    if (this.operation === "deploy") {
+      const artifact = String(options.buildPath || "");
+      if (!/\.rbxlx?$/i.test(artifact))
+        throw new Error("Supply a .rbxl or .rbxlx place artifact.");
+      const result = await cloud(`universes/v1/${target}/versions?versionType=Published`, readFileSync9(artifact), artifact.toLowerCase().endsWith(".rbxlx") ? "application/xml" : "application/octet-stream");
+      if (options.publishResult) {
+        const output = resolve6(String(options.publishResult));
+        mkdirSync4(dirname5(output), { recursive: true });
+        writeFileSync4(output, JSON.stringify(result, null, 2));
+      }
+      console.log(JSON.stringify(result));
+      return true;
+    }
+    const version = options.placeVersion ? `/versions/${id(options.placeVersion, "place-version")}` : "";
+    const script = readFileSync9(resolve6(String(options.scriptFile)), "utf8");
+    let task = await cloud(`cloud/v2/${target}${version}/luau-execution-session-tasks`, JSON.stringify({ script }));
+    const taskPath = task.path;
+    if (typeof taskPath !== "string" || !taskPath.startsWith(`${target}/`) || !/^universes\/\d+\/places\/\d+\/versions\/\d+\/luau-execution-sessions\/[\w-]+\/tasks\/[\w-]+$/.test(taskPath)) {
+      throw new Error("Roblox returned an invalid task path.");
+    }
+    const deadline = Date.now() + 360000;
+    while (task.state === "PROCESSING") {
+      if (Date.now() >= deadline)
+        throw new Error("Timed out waiting for the Roblox test task.");
+      await delay(3000);
+      task = await cloud(`cloud/v2/${taskPath}`);
+    }
+    const logs = await cloud(`cloud/v2/${taskPath}/logs`);
+    const report = resolve6(String(options.reportPath));
+    mkdirSync4(dirname5(report), { recursive: true });
+    writeFileSync4(report, JSON.stringify({ task, logs }, null, 2));
+    if (options.junitPath) {
+      const junit = resolve6(String(options.junitPath));
+      const failed = task.state !== "COMPLETE";
+      mkdirSync4(dirname5(junit), { recursive: true });
+      writeFileSync4(junit, [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        `<testsuite name="Roblox Open Cloud" tests="1" failures="${Number(failed)}">`,
+        '<testcase classname="Roblox" name="Luau execution task">',
+        failed ? '<failure message="Luau execution failed. See the JSON task report." />' : "",
+        "</testcase></testsuite>"
+      ].join(`
+`));
+    }
+    console.log(`Roblox test task: ${task.state}. Report: ${report}`);
+    return task.state === "COMPLETE";
+  }
+}
+var robloxPlugin = {
+  name: "roblox",
+  engineDetectors: [{
+    name: "roblox",
+    detect(projectPath) {
+      const config = projectPath.endsWith(".project.json") ? projectPath : resolve6(projectPath, "default.project.json");
+      if (!existsSync7(config))
+        return null;
+      try {
+        const project = JSON.parse(readFileSync9(config, "utf8"));
+        return typeof project.name === "string" && project.tree && typeof project.tree === "object" ? { engine: "roblox", engineVersion: "" } : null;
+      } catch {
+        return null;
+      }
+    }
+  }],
+  commands: [
+    { engine: "roblox", createCommand: (command) => ["build", "validate", "test"].includes(command) ? new RobloxCommand(command) : null },
+    { engine: "*", createCommand: (command, [target]) => command === "deploy" && target === "roblox" ? new RobloxCommand(command) : null }
+  ]
+};
+
 // src/model/embedded-assets.ts
 init_dependencies();
 import { gunzipSync as gunzipSync2 } from "node:zlib";
@@ -268458,6 +268609,7 @@ class Cli2 {
     await PluginRegistry.registerOnce(unityPlugin);
     await PluginRegistry.registerOnce(godotPlugin);
     await PluginRegistry.registerOnce(unrealPlugin);
+    await PluginRegistry.registerOnce(robloxPlugin);
     await PluginLoader.loadModule(await Promise.resolve().then(() => (init_cli_plugin(), exports_cli_plugin)), "@game-ci/orchestrator/cli-plugin");
     await PluginLoader.loadModule(await Promise.resolve().then(() => (init_src(), exports_src)), "@game-ci/steam-deploy");
     await PluginLoader.loadModule(await Promise.resolve().then(() => (init_src2(), exports_src2)), "@game-ci/runtime-test-framework");

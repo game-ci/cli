@@ -11,6 +11,7 @@ import { PluginLoader } from "./plugin/plugin-loader.ts";
 import { unityPlugin } from "./plugin/builtin/unity-plugin.ts";
 import { godotPlugin } from "./plugin/builtin/godot-plugin.ts";
 import { unrealPlugin } from "./plugin/builtin/unreal-plugin.ts";
+import { robloxPlugin } from "./plugin/builtin/roblox-plugin.ts";
 import { EmbeddedAssets } from "./model/embedded-assets.ts";
 import { Docker } from "./model/docker.ts";
 import { SecretRedaction } from "./model/secret-redaction.ts";
@@ -116,6 +117,7 @@ export class Cli {
     await PluginRegistry.registerOnce(unityPlugin);
     await PluginRegistry.registerOnce(godotPlugin);
     await PluginRegistry.registerOnce(unrealPlugin);
+    await PluginRegistry.registerOnce(robloxPlugin);
 
     // Orchestrator is a genuinely separate package (plugins/orchestrator),
     // not core-internal like unity/godot/unreal above (which live inside
