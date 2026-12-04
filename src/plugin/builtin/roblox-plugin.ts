@@ -35,29 +35,33 @@ async function cloud(path: string, body?: string | Uint8Array, contentType = 'ap
 }
 
 class RobloxCommand extends CommandBase {
+  constructor(private readonly operation: string) {
+    super(operation);
+  }
+
   async configureOptions(yargs: YargsInstance) {
-    if (this.name !== 'deploy') await ProjectOptions.configure(yargs);
-    if (this.name === 'build') {
+    if (this.operation !== 'deploy') await ProjectOptions.configure(yargs);
+    if (this.operation === 'build') {
       yargs.option('output-path', { type: 'string', default: 'build/place.rbxl' });
     }
-    if (this.name === 'test' || this.name === 'deploy') {
+    if (this.operation === 'test' || this.operation === 'deploy') {
       yargs.option('universe-id', { type: 'string', demandOption: true });
       yargs.option('place-id', { type: 'string', demandOption: true });
     }
-    if (this.name === 'test') {
+    if (this.operation === 'test') {
       yargs.option('place-version', { type: 'string' });
       yargs.option('script-file', { type: 'string', demandOption: true });
       yargs.option('report-path', { type: 'string', default: 'build/roblox-tests.json' });
       yargs.option('junit-path', { type: 'string' });
     }
-    if (this.name === 'deploy') yargs.option('publish-result', { type: 'string' });
+    if (this.operation === 'deploy') yargs.option('publish-result', { type: 'string' });
   }
 
   async execute(options: YargsArguments): Promise<boolean> {
     const project = resolve(String(options.projectPath || '.'));
-    if (this.name === 'build' || this.name === 'validate') {
+    if (this.operation === 'build' || this.operation === 'validate') {
       const cwd = statSync(project).isDirectory() ? project : dirname(project);
-      if (this.name === 'validate') {
+      if (this.operation === 'validate') {
         run('stylua', ['--check', '.'], cwd);
         run('selene', ['.'], cwd);
       } else {
@@ -71,7 +75,7 @@ class RobloxCommand extends CommandBase {
     const universe = id(options.universeId, 'universe-id');
     const place = id(options.placeId, 'place-id');
     const target = `universes/${universe}/places/${place}`;
-    if (this.name === 'deploy') {
+    if (this.operation === 'deploy') {
       const artifact = String(options.buildPath || '');
       if (!/\.rbxlx?$/i.test(artifact)) throw new Error('Supply a .rbxl or .rbxlx place artifact.');
       const result = await cloud(
