@@ -34,13 +34,14 @@ export function parseSteamCmdOutput(output: string, exitCode: number): SteamCmdP
   const errorBuildMatch = /ERROR!.*Build for depot\s+(\d+).*failed/i.exec(output);
   const errorBuild = /ERROR!.*Build for depot.*failed/i.test(output);
   const errorChunks = /ERROR!.*Failed to get list of missing chunks/i.test(output);
+  const commitFailed = /ERROR!.*Failed to commit build for AppID\s+(\d+)\b/i.exec(output);
   const loginFailed = /Logging in.*FAILED|Login Failure/i.exec(output);
 
   if (successConfirmed) {
     return { success: true, buildId };
   }
 
-  if (exitCode === 0 && !errorBuild && !errorChunks) {
+  if (exitCode === 0 && !errorBuild && !errorChunks && !commitFailed) {
     return { success: true, buildId };
   }
 
@@ -55,6 +56,12 @@ export function parseSteamCmdOutput(output: string, exitCode: number): SteamCmdP
     );
   }
   if (loginFailed) reasons.push("login failed");
+  if (commitFailed) {
+    reasons.push(
+      `SteamCMD could not confirm the build commit for AppID ${commitFailed[1]}. ` +
+        "Check the Steamworks build manager and target branch before retrying to avoid creating a duplicate build.",
+    );
+  }
   if (reasons.length === 0) {
     // No known failure signature matched - surface the tail of the actual
     // output instead of a bare exit code, which on its own gives a human

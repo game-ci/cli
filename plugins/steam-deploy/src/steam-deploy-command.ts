@@ -78,7 +78,7 @@ export class SteamDeployCommand {
       })
       .option("extraExclusions", {
         describe:
-          "Comma-separated extra file-exclusion glob patterns for the depot, beyond the built-in defaults (*.pdb, *.log, *.vdf, Burst debug/backup folders).",
+          "Comma-separated extra file-exclusion glob patterns for the depot, beyond the built-in defaults (logs, generated SteamCMD manifests, and debug files).",
         type: "string",
       })
       .option("debugBranch", {

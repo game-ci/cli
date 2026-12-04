@@ -18,6 +18,11 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
+      - run: bun run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: community-cli-bundle
+          path: dist/index.js
       - uses: CompeyDev/setup-rokit@v0.1.2
         with:
           path: test-projects/roblox-minimal

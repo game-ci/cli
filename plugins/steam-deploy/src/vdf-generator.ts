@@ -59,7 +59,9 @@ export interface DepotVdfOptions {
   includeDebugSymbols?: boolean;
 }
 
-const ALWAYS_EXCLUDED = ["*.log", "*.vdf"];
+// Keep SteamCMD's generated build definitions out of the upload while
+// allowing a game to ship its own VDF files, such as Steam Input manifests.
+const ALWAYS_EXCLUDED = ["*.log", "manifest.vdf", "depot_build_*.vdf"];
 
 const DEBUG_SYMBOL_EXCLUSIONS = [
   "*.pdb",
