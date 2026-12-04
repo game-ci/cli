@@ -189,6 +189,7 @@ describe("Cli plugin loading", () => {
     expect(pluginNames.filter((name) => name === "unity")).toHaveLength(1);
     expect(pluginNames.filter((name) => name === "godot")).toHaveLength(1);
     expect(pluginNames.filter((name) => name === "unreal")).toHaveLength(1);
+    expect(pluginNames.filter((name) => name === "roblox")).toHaveLength(1);
   });
 
   it("supports orchestrate as the preferred provider-backed command", async () => {
