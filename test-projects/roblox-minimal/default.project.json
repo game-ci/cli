@@ -1,0 +1,11 @@
+{
+  "name": "GameCI Roblox Example",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Example": {
+        "$path": "src/Example.luau"
+      }
+    }
+  }
+}

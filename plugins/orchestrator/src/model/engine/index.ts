@@ -47,6 +47,7 @@ export function initEngine(engine: string, enginePlugin?: string): void {
       unity: UnityPlugin,
       godot: GodotPlugin,
       unreal: UnrealPlugin,
+      roblox: { name: 'roblox', cacheFolders: ['Packages', 'ServerPackages'] },
     };
 
     if (engine in builtinEngines) {
