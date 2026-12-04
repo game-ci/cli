@@ -261356,7 +261356,7 @@ function generateAppVdf(options) {
 }
 var ALWAYS_EXCLUDED, DEBUG_SYMBOL_EXCLUSIONS;
 var init_vdf_generator = __esm(() => {
-  ALWAYS_EXCLUDED = ["*.log", "*.vdf"];
+  ALWAYS_EXCLUDED = ["*.log", "manifest.vdf", "depot_build_*.vdf"];
   DEBUG_SYMBOL_EXCLUSIONS = [
     "*.pdb",
     "*_BurstDebugInformation_DoNotShip*",
@@ -261373,11 +261373,12 @@ function parseSteamCmdOutput(output, exitCode) {
   const errorBuildMatch = /ERROR!.*Build for depot\s+(\d+).*failed/i.exec(output);
   const errorBuild = /ERROR!.*Build for depot.*failed/i.test(output);
   const errorChunks = /ERROR!.*Failed to get list of missing chunks/i.test(output);
+  const commitFailed = /ERROR!.*Failed to commit build for AppID\s+(\d+)\b/i.exec(output);
   const loginFailed = /Logging in.*FAILED|Login Failure/i.exec(output);
   if (successConfirmed) {
     return { success: true, buildId };
   }
-  if (exitCode === 0 && !errorBuild && !errorChunks) {
+  if (exitCode === 0 && !errorBuild && !errorChunks && !commitFailed) {
     return { success: true, buildId };
   }
   const reasons = [];
@@ -261390,6 +261391,9 @@ function parseSteamCmdOutput(output, exitCode) {
   }
   if (loginFailed)
     reasons.push("login failed");
+  if (commitFailed) {
+    reasons.push(`SteamCMD could not confirm the build commit for AppID ${commitFailed[1]}. ` + "Check the Steamworks build manager and target branch before retrying to avoid creating a duplicate build.");
+  }
   if (reasons.length === 0) {
     const tail = output.split(`
 `).map((line) => line.trim()).filter(Boolean).slice(-5).join(" | ");
@@ -261511,7 +261515,7 @@ class SteamDeployCommand {
       describe: "Host directory containing Steam's config.vdf, mounted into the container in docker mode so login sessions persist.",
       type: "string"
     }).option("extraExclusions", {
-      describe: "Comma-separated extra file-exclusion glob patterns for the depot, beyond the built-in defaults (*.pdb, *.log, *.vdf, Burst debug/backup folders).",
+      describe: "Comma-separated extra file-exclusion glob patterns for the depot, beyond the built-in defaults (logs, generated SteamCMD manifests, and debug files).",
       type: "string"
     }).option("debugBranch", {
       describe: "Ship debug symbols (*.pdb, Burst debug/backup folders) instead of excluding them.",

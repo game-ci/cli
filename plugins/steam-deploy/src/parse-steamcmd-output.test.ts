@@ -2,6 +2,12 @@ import { describe, it, expect } from "vitest";
 import { parseSteamCmdOutput } from "./parse-steamcmd-output";
 
 describe("parseSteamCmdOutput", () => {
+  it.each([0, 6])("reports an unconfirmed Steam build commit at exit %i", (exitCode) => {
+    const result = parseSteamCmdOutput("ERROR! Failed to commit build for AppID 3570680 : Failure", exitCode);
+    expect(result.success).toBe(false);
+    expect(result.failureReason).toContain("AppID 3570680");
+    expect(result.failureReason).toContain("Check the Steamworks build manager");
+  });
   it("reports success and captures the BuildID when the output explicitly confirms success", () => {
     const output = "Uploading content...\nSuccessfully finished AppID 123 build (BuildID 45678910).\n";
 

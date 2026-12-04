@@ -105,6 +105,9 @@ jobs:
       # and fail on a runner mismatch.
       - name: Unit/Integration tests
         run: bun run test
+      - name: Steam deploy tests
+        run: bun run test
+        working-directory: plugins/steam-deploy
       # The compiled binary carries dist/ inside it (see
       # scripts/generate-embedded-assets.mjs). If the committed generated
       # file drifts from dist/, a release ships a binary whose assets are
@@ -320,6 +323,12 @@ jobs:
           [ -x "$GAME_CI_INSTALL/game-ci" ] || { echo "FAIL: game-ci not installed to $GAME_CI_INSTALL"; exit 1; }
           [ -d "$GAME_CI_INSTALL/dist" ] || { echo "FAIL: dist/ was not extracted next to the binary"; exit 1; }
           "$GAME_CI_INSTALL/game-ci" --help
+      - name: Smoke-test the composite CLI installer
+        uses: ./
+        with:
+          args: --help
+        env:
+          GH_TOKEN: ${{ secrets.GIT_PRIVATE_TOKEN || github.token }}
 
   # scripts/install.sh and the root install.sh only ever get run for real on
   # ubuntu-latest above, which ships a modern bash. macOS's system /bin/bash

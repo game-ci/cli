@@ -2,6 +2,12 @@ import { describe, it, expect } from "vitest";
 import { generateAppVdf, generateDepotVdf } from "./vdf-generator";
 
 describe("generateDepotVdf", () => {
+  it("excludes generated SteamCMD definitions while allowing game VDF files", () => {
+    const vdf = generateDepotVdf({ depotId: "12345" });
+    expect(vdf).toContain('"FileExclusion"\t"manifest.vdf"');
+    expect(vdf).toContain('"FileExclusion"\t"depot_build_*.vdf"');
+    expect(vdf).not.toContain('"FileExclusion"\t"*.vdf"');
+  });
   it("includes the depot id and default Unity-build file exclusions", () => {
     const vdf = generateDepotVdf({ depotId: "12345" });
 

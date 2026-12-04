@@ -49,7 +49,7 @@ runs:
         # from the checked-out action path, it picks up the scripts/install.sh
         # sitting next to it, so this step needs no network fetch of the
         # installer and always matches the ref this action was checked out at.
-        "${GITHUB_ACTION_PATH}/install.sh"
+        sh "${GITHUB_ACTION_PATH}/install.sh"
         echo "$GAME_CI_INSTALL" >> "$GITHUB_PATH"
 
     # Intentionally NOT sharing scripts/install.sh with the branch above:
