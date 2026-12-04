@@ -2,6 +2,13 @@ import BuildParameters from '../model/build-parameters';
 import { customAlphabet } from 'nanoid';
 import OrchestratorConstants from '../model/orchestrator/options/orchestrator-constants';
 import { initEngine } from '../model/engine';
+import {
+  deprecatedCacheModeWarning,
+  resolveCacheMode,
+} from '../model/orchestrator/services/cache/cache-mode';
+import OrchestratorLogger from '../model/orchestrator/services/core/orchestrator-logger';
+
+let hasWarnedDeprecatedCacheMode = false;
 
 /**
  * Maps CLI yargs options (flat key-value pairs) into a BuildParameters object.
@@ -10,13 +17,26 @@ import { initEngine } from '../model/engine';
  * via yargs and passes them as a plain object. This adapter bridges that format
  * to the BuildParameters class that all providers expect.
  */
-export function createBuildParametersFromCliOptions(options: Record<string, any>): BuildParameters {
+export function createBuildParametersFromCliOptions(
+  options: Parameters<typeof mapCliOptionsToBuildParameters>[0],
+): BuildParameters {
+  const bp = mapCliOptionsToBuildParameters(options);
+  initEngine(bp.engine, bp.enginePlugin || undefined);
+
+  return bp;
+}
+
+/**
+ * The mapping alone, without loading the engine: every BuildParameters field,
+ * typed, with its default. A remote build reads it to restore the host's
+ * parameters from the environment.
+ */
+export function mapCliOptionsToBuildParameters(options: Record<string, any>): BuildParameters {
   const bp = new BuildParameters();
 
   // ── engine ────────────────────────────────────────────────────────
   bp.engine = options.engine || 'unity';
   bp.enginePlugin = options.enginePlugin || '';
-  initEngine(bp.engine, bp.enginePlugin || undefined);
 
   // ── identity / build settings ─────────────────────────────────────
   bp.editorVersion = options.engineVersion || options.editorVersion || options.unityVersion || '';
@@ -119,7 +139,17 @@ export function createBuildParametersFromCliOptions(options: Record<string, any>
   bp.localCacheFallback =
     options.localCacheFallback === true || options.localCacheFallback === 'true';
   bp.localCacheFallbackKeys = options.localCacheFallbackKeys || '';
-  bp.localCacheMode = options.localCacheMode || 'tar';
+  // cacheMode replaces localCacheMode, which stays as a deprecated alias. move-directory is an O(1)
+  // rename (falling back to a staged copy across volumes); tar stays opt-in, e.g. for rclone/S3 hooks.
+  bp.localCacheMode = resolveCacheMode(options.cacheMode, options.localCacheMode);
+  const cacheModeDeprecation = deprecatedCacheModeWarning(
+    options.cacheMode,
+    options.localCacheMode,
+  );
+  if (cacheModeDeprecation && !hasWarnedDeprecatedCacheMode) {
+    hasWarnedDeprecatedCacheMode = true;
+    OrchestratorLogger.logWarning(`[orchestrate] Option ${cacheModeDeprecation}`);
+  }
   bp.localCacheSaveOnFailure =
     options.localCacheSaveOnFailure === true || options.localCacheSaveOnFailure === 'true';
   bp.localCacheFloorCorruptionCategories = options.localCacheFloorCorruptionCategories || '';

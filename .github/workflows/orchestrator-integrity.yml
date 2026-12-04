@@ -33,11 +33,20 @@ permissions:
 
 env:
   AWS_STACK_NAME: game-ci-team-pipelines
-  ORCHESTRATOR_BRANCH: ${{ github.ref }}
+  # The branch remote build containers clone game-ci/cli at, to run its
+  # dist/index.js: the one under test. A name, since `git clone -b` takes no ref.
+  # An action input: BuildParameters reads INPUT_*, not plain environment variables.
+  INPUT_ORCHESTRATORBRANCH: ${{ github.head_ref || github.ref_name }}
   DEBUG: true
   PROJECT_PATH: test-project
   USE_IL2CPP: false
   ORCHESTRATOR_AWS_STACK_WAIT_TIME: 900
+  # The orchestrator's default region (Input.region). MiniStack enforces bucket
+  # regions like S3 does: a bucket `aws s3 mb` creates in its default us-east-1
+  # answers eu-west-2 requests with PermanentRedirect. Build containers inherit
+  # these too.
+  AWS_REGION: eu-west-2
+  AWS_DEFAULT_REGION: eu-west-2
 
 # Port of plugins/orchestrator/.github/workflows/orchestrator-integrity.yml,
 # inert as a nested workflow. `run:` steps execute inside plugins/orchestrator
@@ -88,6 +97,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: false
+      - uses: oven-sh/setup-bun@v2
+      - name: Prepare CLI platform assets for local provider tests
+        run: |
+          bun ../../scripts/extract-embedded-assets.mjs "$RUNNER_TEMP/game-ci-cli-assets"
+          echo "GAME_CI_CLI_DIST_PATH=$RUNNER_TEMP/game-ci-cli-assets" >> "$GITHUB_ENV"
+          # Host builds hand the remote-cli commands back to the game-ci CLI; nothing
+          # runs it here, so point them at the bundle this checkout carries.
+          echo "GAME_CI_CLI_COMMAND=node $GITHUB_WORKSPACE/dist/index.js" >> "$GITHUB_ENV"
       - name: Install package manager (from package.json)
         run: |
           corepack enable
@@ -539,6 +556,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: false
+      - uses: oven-sh/setup-bun@v2
+      - name: Prepare CLI platform assets for local provider tests
+        run: |
+          bun ../../scripts/extract-embedded-assets.mjs "$RUNNER_TEMP/game-ci-cli-assets"
+          echo "GAME_CI_CLI_DIST_PATH=$RUNNER_TEMP/game-ci-cli-assets" >> "$GITHUB_ENV"
+          # Host builds hand the remote-cli commands back to the game-ci CLI; nothing
+          # runs it here, so point them at the bundle this checkout carries.
+          echo "GAME_CI_CLI_COMMAND=node $GITHUB_WORKSPACE/dist/index.js" >> "$GITHUB_ENV"
       - name: Install package manager (from package.json)
         run: |
           corepack enable
@@ -895,6 +920,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: false
+      - uses: oven-sh/setup-bun@v2
+      - name: Prepare CLI platform assets for local provider tests
+        run: |
+          bun ../../scripts/extract-embedded-assets.mjs "$RUNNER_TEMP/game-ci-cli-assets"
+          echo "GAME_CI_CLI_DIST_PATH=$RUNNER_TEMP/game-ci-cli-assets" >> "$GITHUB_ENV"
+          # Host builds hand the remote-cli commands back to the game-ci CLI; nothing
+          # runs it here, so point them at the bundle this checkout carries.
+          echo "GAME_CI_CLI_COMMAND=node $GITHUB_WORKSPACE/dist/index.js" >> "$GITHUB_ENV"
       - name: Install package manager (from package.json)
         run: |
           corepack enable
@@ -1249,6 +1282,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: false
+      - uses: oven-sh/setup-bun@v2
+      - name: Prepare CLI platform assets for local provider tests
+        run: |
+          bun ../../scripts/extract-embedded-assets.mjs "$RUNNER_TEMP/game-ci-cli-assets"
+          echo "GAME_CI_CLI_DIST_PATH=$RUNNER_TEMP/game-ci-cli-assets" >> "$GITHUB_ENV"
+          # Host builds hand the remote-cli commands back to the game-ci CLI; nothing
+          # runs it here, so point them at the bundle this checkout carries.
+          echo "GAME_CI_CLI_COMMAND=node $GITHUB_WORKSPACE/dist/index.js" >> "$GITHUB_ENV"
       - name: Install package manager (from package.json)
         run: |
           corepack enable
@@ -1399,6 +1440,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: false
+      - uses: oven-sh/setup-bun@v2
+      - name: Prepare CLI platform assets for local provider tests
+        run: |
+          bun ../../scripts/extract-embedded-assets.mjs "$RUNNER_TEMP/game-ci-cli-assets"
+          echo "GAME_CI_CLI_DIST_PATH=$RUNNER_TEMP/game-ci-cli-assets" >> "$GITHUB_ENV"
+          # Host builds hand the remote-cli commands back to the game-ci CLI; nothing
+          # runs it here, so point them at the bundle this checkout carries.
+          echo "GAME_CI_CLI_COMMAND=node $GITHUB_WORKSPACE/dist/index.js" >> "$GITHUB_ENV"
       - name: Read Node version from mise.toml
         id: node
         run: echo "version=$(grep -E '^node\\s*=' mise.toml | sed -E 's/.*"([^"]+)".*/\\1/')" >> "$GITHUB_OUTPUT"

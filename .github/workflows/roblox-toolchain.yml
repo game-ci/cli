@@ -1,0 +1,33 @@
+name: Roblox toolchain
+on:
+  pull_request:
+    paths:
+      - images/roblox/**
+      - .github/workflows/roblox-toolchain.yml
+  push:
+    tags:
+      - roblox-toolchain-v*
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --tag roblox-toolchain images/roblox
+      - name: Build the example inside the image
+        run: |
+          docker run --rm -v "$PWD/test-projects/roblox-minimal:/workspace" roblox-toolchain \
+            rojo build default.project.json -o /tmp/place.rbxl
+      - name: Publish tagged image
+        if: github.ref_type == 'tag'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/roblox-toolchain:${GITHUB_REF_NAME#roblox-toolchain-}"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag roblox-toolchain "$image"
+          docker push "$image"
