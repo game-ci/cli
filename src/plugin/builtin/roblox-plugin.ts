@@ -48,7 +48,9 @@ class RobloxCommand extends CommandBase {
       yargs.option('place-version', { type: 'string' });
       yargs.option('script-file', { type: 'string', demandOption: true });
       yargs.option('report-path', { type: 'string', default: 'build/roblox-tests.json' });
+      yargs.option('junit-path', { type: 'string' });
     }
+    if (this.name === 'deploy') yargs.option('publish-result', { type: 'string' });
   }
 
   async execute(options: YargsArguments): Promise<boolean> {
@@ -77,6 +79,11 @@ class RobloxCommand extends CommandBase {
         readFileSync(artifact),
         artifact.toLowerCase().endsWith('.rbxlx') ? 'application/xml' : 'application/octet-stream',
       );
+      if (options.publishResult) {
+        const output = resolve(String(options.publishResult));
+        mkdirSync(dirname(output), { recursive: true });
+        writeFileSync(output, JSON.stringify(result, null, 2));
+      }
       console.log(JSON.stringify(result));
       return true;
     }
@@ -99,6 +106,18 @@ class RobloxCommand extends CommandBase {
     const report = resolve(String(options.reportPath));
     mkdirSync(dirname(report), { recursive: true });
     writeFileSync(report, JSON.stringify({ task, logs }, null, 2));
+    if (options.junitPath) {
+      const junit = resolve(String(options.junitPath));
+      const failed = task.state !== 'COMPLETE';
+      mkdirSync(dirname(junit), { recursive: true });
+      writeFileSync(junit, [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        `<testsuite name="Roblox Open Cloud" tests="1" failures="${Number(failed)}">`,
+        '<testcase classname="Roblox" name="Luau execution task">',
+        failed ? '<failure message="Luau execution failed. See the JSON task report." />' : '',
+        '</testcase></testsuite>',
+      ].join('\n'));
+    }
     console.log(`Roblox test task: ${task.state}. Report: ${report}`);
     return task.state === 'COMPLETE';
   }

@@ -18,9 +18,9 @@ jobs:
       - run: bun install --frozen-lockfile
       - uses: CompeyDev/setup-rokit@v0.1.2
         with:
-          path: test-projects/roblox-minimal/rokit.toml
-      - run: bun src/index.ts validate test-projects/roblox-minimal
-      - run: bun src/index.ts build test-projects/roblox-minimal --output-path build/place.rbxl
+          path: test-projects/roblox-minimal
+      - run: bun run --conditions=bun src/index.ts validate test-projects/roblox-minimal
+      - run: bun run --conditions=bun src/index.ts build test-projects/roblox-minimal --output-path build/place.rbxl
       - uses: actions/upload-artifact@v4
         with:
           name: roblox-place
@@ -33,11 +33,12 @@ jobs:
           UNIVERSE: ${{ vars.ROBLOX_TEST_UNIVERSE_ID }}
           PLACE: ${{ vars.ROBLOX_TEST_PLACE_ID }}
         run: |
-          bun src/index.ts deploy roblox build/place.rbxl --universe-id "$UNIVERSE" --place-id "$PLACE"
-          bun src/index.ts test --engine roblox --universe-id "$UNIVERSE" --place-id "$PLACE" --script-file test-projects/roblox-minimal/smoke.luau
+          bun run --conditions=bun src/index.ts deploy roblox build/place.rbxl --universe-id "$UNIVERSE" --place-id "$PLACE" --publish-result build/publish.json
+          version=$(jq -er '.versionNumber | tostring | select(test("^[1-9][0-9]*$"))' build/publish.json)
+          bun run --conditions=bun src/index.ts test --engine roblox --universe-id "$UNIVERSE" --place-id "$PLACE" --place-version "$version" --script-file test-projects/roblox-minimal/smoke.luau --junit-path build/roblox-tests.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: roblox-test-report
-          path: build/roblox-tests.json
+          path: build/roblox-tests.*
           if-no-files-found: ignore
