@@ -15,7 +15,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
       - run: bun install --frozen-lockfile
+      - run: bun run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: roblox-ci-cli-bundle
+          path: dist/index.js
       - uses: CompeyDev/setup-rokit@v0.1.2
         with:
           path: test-projects/roblox-minimal
