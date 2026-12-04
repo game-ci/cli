@@ -1,0 +1,25 @@
+name: Roblox test
+description: Run GameCI Roblox test with the tools already installed on the runner
+inputs:
+  universe-id:
+    description: universe id
+    required: true
+  place-id:
+    description: place id
+    required: true
+  place-version:
+    description: place version
+    required: true
+  script:
+    description: script
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        UNIVERSE_ID: ${{ inputs.universe-id }}
+        PLACE_ID: ${{ inputs.place-id }}
+        PLACE_VERSION: ${{ inputs.place-version }}
+        SCRIPT: ${{ inputs.script }}
+      run: game-ci test --engine roblox --universe-id "$UNIVERSE_ID" --place-id "$PLACE_ID" --place-version "$PLACE_VERSION" --script-file "$SCRIPT" --junit-path build/roblox-tests.xml

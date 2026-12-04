@@ -1,0 +1,17 @@
+name: Roblox build
+description: Run GameCI Roblox build with the tools already installed on the runner
+inputs:
+  project:
+    description: project
+    default: "."
+  output:
+    description: output
+    default: "build/place.rbxl"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+        OUTPUT: ${{ inputs.output }}
+      run: game-ci build "$PROJECT" --engine roblox --output-path "$OUTPUT"

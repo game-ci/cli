@@ -1,0 +1,13 @@
+name: Roblox validate
+description: Run GameCI Roblox validate with the tools already installed on the runner
+inputs:
+  project:
+    description: project
+    default: "."
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+      run: game-ci validate "$PROJECT" --engine roblox

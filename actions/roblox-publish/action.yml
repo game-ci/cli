@@ -1,0 +1,21 @@
+name: Roblox publish
+description: Run GameCI Roblox publish with the tools already installed on the runner
+inputs:
+  artifact:
+    description: artifact
+    required: true
+  universe-id:
+    description: universe id
+    required: true
+  place-id:
+    description: place id
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ARTIFACT: ${{ inputs.artifact }}
+        UNIVERSE_ID: ${{ inputs.universe-id }}
+        PLACE_ID: ${{ inputs.place-id }}
+      run: game-ci deploy roblox "$ARTIFACT" --universe-id "$UNIVERSE_ID" --place-id "$PLACE_ID" --publish-result build/roblox-publish.json
