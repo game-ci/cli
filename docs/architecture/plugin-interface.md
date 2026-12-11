@@ -37,6 +37,11 @@ There is currently no `packages/` tier. Introduce one when an app and plugin
 need a shared contract or implementation. Keep the package independent of apps
 and plugins.
 
+The CLI registers the orchestrator through its public package export. The
+Unity orchestration command still imports the orchestrator model and build
+parameter adapter by relative path. That is an existing exception to remove
+through a public command or adapter before enforcing this boundary in CI.
+
 ## Known gap: the contract is duck-typed, not shared
 
 `@game-ci/orchestrator` implements `GameCIPlugin` **structurally**. It does
