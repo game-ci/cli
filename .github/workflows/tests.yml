@@ -130,12 +130,6 @@ jobs:
             echo "::error::dist/index.js is out of date. Stage any changed dist/ assets (git add dist), run 'node scripts/generate-embedded-assets.mjs', then 'bun run build' with the Bun in package.json's packageManager, and commit both."
             exit 1
           }
-      - name: Capture regenerated CLI bundle
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: regenerated-cli-bundle
-          path: dist/index.js
       # dist/platforms and dist/default-build-script are hand-maintained
       # bash/PowerShell/C# scripts the compiled binary mounts and copies at
       # runtime (see release-cli.yml's `cp -r dist pkg/dist`) - not build
