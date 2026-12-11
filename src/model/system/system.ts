@@ -126,7 +126,7 @@ class System {
           // Docker.run scanning for Unity's own abort reason, which lives in
           // stdout even though errorMessage here is stderr-only - can inspect
           // the raw streams without re-parsing a combined string.
-          reject(Object.assign(new Error(errorMessage), { stdout: runResult.output, stderr: runResult.error }));
+          reject(Object.assign(new Error(errorMessage), { exitCode, stdout: runResult.output, stderr: runResult.error }));
           return;
         }
 

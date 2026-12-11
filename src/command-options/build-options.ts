@@ -199,10 +199,9 @@ export class BuildOptions implements IOptions {
         default: 'unityci/editor',
       })
       .option('containerRegistryImageVersion', {
-        description: 'Container registry image rolling version. Only applies if customImage is not set.',
+        description: 'Pin the container image generation. By default, the official Unity image tries 3, then 4 if the tag is missing.',
         type: 'string',
         demandOption: false,
-        default: '3',
       })
       .option('sshPublicKeysDirectoryPath', {
         description: 'Path to a directory containing SSH public keys to forward to the container.',

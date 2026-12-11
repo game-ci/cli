@@ -143,7 +143,7 @@ describe('BuildOptions', () => {
     BuildOptions.configure(defaultParser);
     const defaultArgv = await defaultParser.parseAsync();
     expect(defaultArgv.containerRegistryRepository).toBe('unityci/editor');
-    expect(defaultArgv.containerRegistryImageVersion).toBe('3');
+    expect(defaultArgv.containerRegistryImageVersion).toBeUndefined();
     expect(defaultArgv.dockerIsolationMode).toBe('default');
     expect(defaultArgv.useHostNetwork).toBe(false);
     expect(defaultArgv.sshPublicKeysDirectoryPath).toBe('');

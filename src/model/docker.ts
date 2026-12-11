@@ -161,6 +161,23 @@ class Docker {
           break;
       }
     } catch (error: any) {
+      // Docker exits before starting the container when the exact image tag
+      // is missing. Keep generation 3 wherever it works, including local caches.
+      if (
+        engine === "unity" &&
+        !options.customImage &&
+        !options.containerRegistryImageVersion &&
+        (!options.containerRegistryRepository || options.containerRegistryRepository === "unityci/editor") &&
+        image.startsWith("unityci/editor:") &&
+        image.endsWith("-3") &&
+        error.exitCode === 125 &&
+        error.stderr?.includes(`Error response from daemon: manifest for ${image} not found: manifest unknown`)
+      ) {
+        const fallbackImage = `${image.slice(0, -1)}4`;
+        log.info(`Editor image ${image} is unavailable. Trying ${fallbackImage}.`);
+        return this.run(fallbackImage, options);
+      }
+
       // Unity aborting batchmode outright (script compiler errors, a
       // missing package, a startup crash) is the single most common real
       // failure this command hits, and error.message alone never contains
