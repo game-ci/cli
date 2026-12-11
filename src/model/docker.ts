@@ -6,6 +6,7 @@ import { UnityBuildValidation } from "./unity/build-validation/unity-build-valid
 import { UnityBatchmodeFailure } from "./unity/unity-batchmode-failure.ts";
 import { UnityEnvironment } from "../logic/unity/environment.ts";
 import { SecretRedaction } from "./secret-redaction.ts";
+import { resolveOfficialUnityEditorImage } from "./unity/runner/resolve-editor-image.ts";
 
 /** UNITY_LICENSE/ANDROID_* etc. only make sense inside a Unity container. */
 function engineEnvVars(options: Options) {
@@ -103,6 +104,25 @@ class Docker {
 
     this.assertProjectPathIsMounted(options);
 
+    if (
+      engine === "unity" &&
+      !options.customImage &&
+      options.containerRegistryImageVersion === undefined &&
+      (!options.containerRegistryRepository || options.containerRegistryRepository === "unityci/editor") &&
+      /^unityci\/editor:(?:ubuntu|windows)-[\w.-]+-3$/.test(image)
+    ) {
+      image = await resolveOfficialUnityEditorImage(image, async (candidate) => {
+        try {
+          await System.run(`docker image inspect ${candidate}`, undefined, { silent: true });
+          return true;
+        } catch (error) {
+          if (error instanceof Error && error.message.includes(`No such image: ${candidate}`)) return false;
+          throw error;
+        }
+      });
+      log.info(`Using Unity editor image ${image}.`);
+    }
+
     log.warning(`running docker process for ${hostOS} (${hostPlatform})`);
 
     let command = "";
@@ -161,23 +181,6 @@ class Docker {
           break;
       }
     } catch (error: any) {
-      // Docker exits before starting the container when the exact image tag
-      // is missing. Keep generation 3 wherever it works, including local caches.
-      if (
-        engine === "unity" &&
-        !options.customImage &&
-        !options.containerRegistryImageVersion &&
-        (!options.containerRegistryRepository || options.containerRegistryRepository === "unityci/editor") &&
-        image.startsWith("unityci/editor:") &&
-        image.endsWith("-3") &&
-        error.exitCode === 125 &&
-        error.stderr?.includes(`Error response from daemon: manifest for ${image} not found: manifest unknown`)
-      ) {
-        const fallbackImage = `${image.slice(0, -1)}4`;
-        log.info(`Editor image ${image} is unavailable. Trying ${fallbackImage}.`);
-        return this.run(fallbackImage, options);
-      }
-
       // Unity aborting batchmode outright (script compiler errors, a
       // missing package, a startup crash) is the single most common real
       // failure this command hits, and error.message alone never contains

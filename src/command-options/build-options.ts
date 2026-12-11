@@ -199,7 +199,7 @@ export class BuildOptions implements IOptions {
         default: 'unityci/editor',
       })
       .option('containerRegistryImageVersion', {
-        description: 'Pin the container image generation. By default, the official Unity image tries 3, then 4 if the tag is missing.',
+        description: 'Pin the container image generation. By default, the CLI selects the first available official Unity image in generation order 3, 4.',
         type: 'string',
         demandOption: false,
       })

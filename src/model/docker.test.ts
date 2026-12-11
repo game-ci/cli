@@ -14,22 +14,12 @@ describe("Docker", () => {
     UnityBuildValidation.validateBuild = originalValidateBuild;
   });
 
-  it.each([
-    ["missing default image", undefined, 125, "manifest unknown", true],
-    ["explicit generation pin", "3", 125, "manifest unknown", false],
-    ["container failure", undefined, 1, "manifest unknown", false],
-    ["registry permission error", undefined, 125, "denied", false],
-  ])("handles %s when Docker fails", async (_scenario, pin, exitCode, reason, retries) => {
+  it.each([undefined, "3"])("runs a cached official image once (generation pin %s)", async (pin) => {
     const image = "unityci/editor:ubuntu-6000.7.0f1-linux-il2cpp-3";
-    const stderr = `docker: Error response from daemon: manifest for ${image} not found: ${reason}`;
-    const run = mock((command: string) =>
-      command.includes(image)
-        ? Promise.reject(Object.assign(new Error(stderr), { exitCode, stderr }))
-        : Promise.resolve({ output: "", error: "" }),
-    );
+    const run = mock((_command: string) => Promise.resolve({ output: "", error: "" }));
     System.run = run;
     UnityBuildValidation.validateBuild = mock(() => {});
-    const build = Docker.run(image, {
+    await Docker.run(image, {
       hostOS: "linux",
       hostPlatform: "linux",
       currentWorkDir: "/home/runner/work/cli/cli",
@@ -40,13 +30,9 @@ describe("Docker", () => {
       containerRegistryImageVersion: pin,
     } as any);
 
-    if (retries) {
-      await build;
-      expect(run.mock.calls[1]?.[0]).toContain("unityci/editor:ubuntu-6000.7.0f1-linux-il2cpp-4");
-    } else {
-      await expect(build).rejects.toThrow();
-    }
-    expect(run).toHaveBeenCalledTimes(retries ? 2 : 1);
+    expect(run.mock.calls.map(([command]) => command).filter((command) => command.startsWith("docker run")))
+      .toHaveLength(1);
+    expect(run).toHaveBeenCalledTimes(pin ? 1 : 2);
   });
 
   it("skips build-output validation for activate-only runs (game-ci/unity-activate#111)", async () => {
