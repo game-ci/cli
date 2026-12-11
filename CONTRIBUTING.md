@@ -33,6 +33,27 @@ You have [Bun](https://bun.sh/) at the version in `package.json`'s `packageManag
 the [GitHub CLI](https://cli.github.com/) (`gh`, signed in or with `GH_TOKEN` set) installed: the Tests job runs scripts
 with each of them.
 
+#### Resolving conflicts in the CLI bundle
+
+Changes to platform scripts and other bundled assets can conflict in the generated
+`src/generated/embedded-assets.ts` and `dist/index.js` files. GitHub can identify
+those conflicts, but it cannot regenerate the files from the merged inputs.
+
+During a merge or rebase, resolve and stage the hand maintained files first.
+For a conflict in `scripts/validate-platform-scripts.sh`, preserve the checks
+needed by both changes. Then regenerate the two outputs with the Bun version
+declared in `package.json`:
+
+```sh
+git restore --source=HEAD --staged --worktree -- src/generated/embedded-assets.ts dist/index.js
+bun run build:assets
+bun run build
+git add src/generated/embedded-assets.ts dist/index.js
+```
+
+Finish the merge or rebase and run CI on the resulting commit. The Linux CI
+freshness checks compare the committed outputs with a clean regeneration.
+
 #### Windows users
 
 Make sure your editor and terminal that run the tests are set to `Powershell 7` or above with

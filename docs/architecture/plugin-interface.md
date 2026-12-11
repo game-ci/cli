@@ -10,10 +10,32 @@ describes the *relationship* between them rather than any one of them.
 provider implements. Plugins reach the registry three ways:
 
 1. **Built-in** — registered in `src/cli.ts` (`unity`, `godot`, `unreal`).
-2. **Runtime, in-process** — `--plugin @scope/pkg`, `--plugin ./local/path`,
-   `--plugin github:owner/repo`, loaded by `PluginLoader`.
+2. **Runtime, in-process** — `--plugin @scope/pkg` or `--plugin ./local/path`,
+   loaded by `PluginLoader`. The `github:` source is reserved and currently
+   has no loader implementation.
 3. **Runtime, out-of-process** — `--plugin executable:/path/to/bin`, over the
    CLI provider protocol.
+
+## Dependency direction
+
+The app owns command dispatch and plugin discovery. The CLI app lives in
+`src/` today. Independently loaded workspace plugins live in `plugins/`.
+A plugin can also provide a standalone executable. The plugin interface
+describes how the host consumes it.
+
+- Apps and plugins may depend on shared packages.
+- A shared package may depend on another shared package. Keep the
+  dependency graph acyclic.
+- Apps load plugins through their public exports or the plugin loader.
+  Literal imports of public exports at the registration boundary also let Bun
+  bundle a deliberate set of built-ins. Avoid imports into plugin internals.
+- Plugins may use the public host contract. If they need reusable CLI
+  implementation code, extract it to a shared package so the plugin can work
+  independently of the CLI app.
+
+There is currently no `packages/` tier. Introduce one when an app and plugin
+need a shared contract or implementation. Keep the package independent of apps
+and plugins.
 
 ## Known gap: the contract is duck-typed, not shared
 
