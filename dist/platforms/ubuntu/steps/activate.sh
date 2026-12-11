@@ -6,7 +6,7 @@ source "$STEPS_DIR/licensing_method.sh"
 
 # Run in ACTIVATE_LICENSE_PATH directory
 echo "Changing to \"$ACTIVATE_LICENSE_PATH\" directory."
-pushd "$ACTIVATE_LICENSE_PATH"
+pushd "$ACTIVATE_LICENSE_PATH" || exit 1
 
 # Which strategy to activate with. Normally resolved by the CLI and passed in
 # as UNITY_LICENSING_METHOD; resolve_unity_licensing_method() falls back to
@@ -73,10 +73,10 @@ if [[ "$LICENSING_METHOD" == "file" ]]; then
 
   if [[ -n "$UNITY_LICENSE" ]]; then
     # Copy license file from Github variables
-    echo "$UNITY_LICENSE" | tr -d '\r' > $FILE_PATH
+    printf '%s\n' "$UNITY_LICENSE" | tr -d '\r' > "$FILE_PATH" || exit 1
   elif [[ -n "$UNITY_LICENSE_FILE" ]]; then
     # Copy license file from file system
-    cat "$UNITY_LICENSE_FILE" | tr -d '\r' > $FILE_PATH
+    tr -d '\r' < "$UNITY_LICENSE_FILE" > "$FILE_PATH" || exit 1
   fi
 
   # Unlike the serial/floating/personal branches below, this used to capture

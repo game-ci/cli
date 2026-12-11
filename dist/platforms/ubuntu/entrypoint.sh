@@ -12,13 +12,6 @@ if [[ "$UNITY_SERIAL" = F* ]]; then
 fi
 
 #
-# Create directory for license activation
-#
-
-export ACTIVATE_LICENSE_PATH="$GITHUB_WORKSPACE/_activate-license~"
-mkdir -p "$ACTIVATE_LICENSE_PATH"
-
-#
 # Prepare Android SDK, if needed - done here (before any RUN_AS_HOST_USER
 # switch) to ensure it has root permissions.
 #
@@ -60,6 +53,14 @@ fi
 
 source /steps/clear_stale_pid_files.sh
 
+# Stage activation data outside the checkout. A persistent workspace may
+# contain files from an earlier run with a different UID or mount policy.
+if ! ACTIVATE_LICENSE_PATH="$(mktemp -d /tmp/gameci-activate.XXXXXXXX)"; then
+  echo "Could not create a private Unity activation directory." >&2
+  exit 1
+fi
+export ACTIVATE_LICENSE_PATH
+
 #
 # Run steps, either as root or as a user matching the host's UID/GID
 #
@@ -78,6 +79,7 @@ if [[ "$RUN_AS_HOST_USER" == "true" ]]; then
 
   # Create (or reuse) that user/group
   source /steps/setup_host_user.sh
+  chown "$USERID:$GROUPID" "$ACTIVATE_LICENSE_PATH"
 
   # Normally need root permissions to access when using su
   chmod 777 /dev/stdout
