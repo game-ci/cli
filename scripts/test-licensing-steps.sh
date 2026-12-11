@@ -836,30 +836,34 @@ echo 'true' > "$FAKE_STEPS/set_extra_git_configs.sh"
 echo 'true' > "$FAKE_STEPS/set_gitcredential.sh"
 printf '#!/usr/bin/env bash\necho "build starting"\nexit 42\n' > "$FAKE_STEPS/build.sh"
 
+# The entrypoint gives every invocation its own directory. runsteps.sh can
+# remove it when the invocation finishes, without affecting other cases.
+run_all_steps() {
+  local activate_dir
+  activate_dir="$(mktemp -d "$WORK/activate.XXXXXXXX")" || return 1
+  run_step STEPS_DIR="$FAKE_STEPS" ACTIVATE_LICENSE_PATH="$activate_dir" \
+    UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
+    "$@" bash "$FAKE_STEPS/runsteps.sh"
+}
+
 : > "$ARGV_LOG"
-run_step STEPS_DIR="$FAKE_STEPS" UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
-  bash "$FAKE_STEPS/runsteps.sh" > /dev/null 2>&1
+run_all_steps > /dev/null 2>&1
 EXIT_CODE=$?
 check "seat is returned even when the build hard-exits" "$(cat "$ARGV_LOG")" "CLIENT --return-ulf"
 check "the build's exit code is still propagated" "$EXIT_CODE" "42"
 
 printf '#!/usr/bin/env bash\necho "build ok"\nBUILD_EXIT_CODE=0\n' > "$FAKE_STEPS/build.sh"
 : > "$ARGV_LOG"
-run_step STEPS_DIR="$FAKE_STEPS" UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
-  bash "$FAKE_STEPS/runsteps.sh" > /dev/null 2>&1
+run_all_steps > /dev/null 2>&1
 check "the happy path returns exactly once, not twice" "$(grep -c -- '--return-ulf' "$ARGV_LOG")" "1"
 
 : > "$ARGV_LOG"
-run_step STEPS_DIR="$FAKE_STEPS" RETURN_LICENSE_ONLY=true \
-  UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
-  bash "$FAKE_STEPS/runsteps.sh" > /dev/null 2>&1
+run_all_steps RETURN_LICENSE_ONLY=true > /dev/null 2>&1
 check "RETURN_LICENSE_ONLY returns the seat" "$(cat "$ARGV_LOG")" "--return-ulf"
 refute "RETURN_LICENSE_ONLY does not activate first" "$(cat "$ARGV_LOG")" "--activate-all"
 
 : > "$ARGV_LOG"
-run_step STEPS_DIR="$FAKE_STEPS" ACTIVATE_ONLY=true \
-  UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
-  bash "$FAKE_STEPS/runsteps.sh" > /dev/null 2>&1
+run_all_steps ACTIVATE_ONLY=true > /dev/null 2>&1
 check "ACTIVATE_ONLY activates" "$(cat "$ARGV_LOG")" "--activate-all"
 # Deliberate: `game-ci activate` hands a live license to a later step, which
 # is what `game-ci return-license` then releases.
