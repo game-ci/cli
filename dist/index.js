@@ -14858,6 +14858,31 @@ var init_environment = __esm(() => {
   };
 });
 
+// src/model/unity/runner/resolve-editor-image.ts
+async function resolveOfficialUnityEditorImage(generation3, isLocal, request = fetch) {
+  const generation4 = `${generation3.slice(0, -1)}4`;
+  for (const image of [generation3, generation4]) {
+    if (await isLocal(image))
+      return image;
+    const tag = image.slice("unityci/editor:".length);
+    const url = `https://hub.docker.com/v2/repositories/unityci/editor/tags/${encodeURIComponent(tag)}/`;
+    let status;
+    try {
+      const response = await request(url, { signal: AbortSignal.timeout(5000) });
+      status = response.status;
+      await response.body?.cancel();
+    } catch (error) {
+      throw new Error(`Could not check Unity editor image ${image} on Docker Hub. Set containerRegistryImageVersion or customImage to use a known image.`, { cause: error });
+    }
+    if (status === 200)
+      return image;
+    if (status !== 404) {
+      throw new Error(`Docker Hub returned HTTP ${status} while checking ${image}. Set containerRegistryImageVersion or customImage to use a known image.`);
+    }
+  }
+  throw new Error(`Unity editor images ${generation3} and ${generation4} are unavailable on Docker Hub.`);
+}
+
 // src/model/docker.ts
 function engineEnvVars(options) {
   return options.engine === "unity" ? UnityEnvironment.getVariables(options) : [];
@@ -14905,6 +14930,19 @@ class Docker {
   static async run(image, options) {
     const { hostPlatform, hostOS, engine, activateOnly, runTests } = options;
     this.assertProjectPathIsMounted(options);
+    if (engine === "unity" && !options.customImage && options.containerRegistryImageVersion === undefined && (!options.containerRegistryRepository || options.containerRegistryRepository === "unityci/editor") && /^unityci\/editor:(?:ubuntu|windows)-[\w.-]+-3$/.test(image)) {
+      image = await resolveOfficialUnityEditorImage(image, async (candidate) => {
+        try {
+          await System.run(`docker image inspect ${candidate}`, undefined, { silent: true });
+          return true;
+        } catch (error) {
+          if (error instanceof Error && error.message.includes(`No such image: ${candidate}`))
+            return false;
+          throw error;
+        }
+      });
+      log.info(`Using Unity editor image ${image}.`);
+    }
     log.warning(`running docker process for ${hostOS} (${hostPlatform})`);
     let command = "";
     switch (hostOS) {
@@ -266996,10 +267034,9 @@ class BuildOptions {
       demandOption: false,
       default: "unityci/editor"
     }).option("containerRegistryImageVersion", {
-      description: "Container registry image rolling version. Only applies if customImage is not set.",
+      description: "Pin the container image generation. By default, the CLI selects the first available official Unity image in generation order 3, 4.",
       type: "string",
-      demandOption: false,
-      default: "3"
+      demandOption: false
     }).option("sshPublicKeysDirectoryPath", {
       description: "Path to a directory containing SSH public keys to forward to the container.",
       type: "string",
@@ -267845,10 +267882,9 @@ class DockerTestOptions {
       demandOption: false,
       default: "unityci/editor"
     }).option("containerRegistryImageVersion", {
-      description: "Container registry image rolling version. Only applies if customImage is not set.",
+      description: "Pin the container image generation. By default, the CLI selects the first available official Unity image in generation order 3, 4.",
       type: "string",
-      demandOption: false,
-      default: "3"
+      demandOption: false
     }).option("sshPublicKeysDirectoryPath", {
       description: "Path to a directory containing SSH public keys to forward to the container.",
       type: "string",
