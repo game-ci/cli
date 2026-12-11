@@ -34,6 +34,9 @@ mkdir -p "$WORK/bin"
 cat > "$WORK/bin/unity-editor" <<'EOF'
 #!/usr/bin/env bash
 while [ $# -gt 0 ]; do
+  if [ "$1" = "-logFile" ]; then
+    echo "Unity log from ${0##*/}" >> "$2"
+  fi
   if [ "$1" = "-testResults" ] && { [ "$STUB_WRITES_RESULTS" = "true" ] || [[ "$2" == *"/$STUB_WRITES_RESULTS-results.xml" ]]; }; then
     echo '<test-run result="Passed" />' > "$2"
   fi
@@ -78,6 +81,9 @@ exit_code_of() { tail -n 1 <<< "$1" | sed 's/^TEST_RUNNER_EXIT_CODE=//'; }
 
 output="$(run_step editmode 0 true)"
 check_equal 'a run with results passes' "$(exit_code_of "$output")" 0
+check_equal 'editor output appears once on the console' "$(grep -cF 'Unity log from unity-editor' <<< "$output")" 1
+editor_log="$(find "$WORK" -name editmode.log -print -quit)"
+check_contains 'editor output is kept as an artifact' "$(cat "$editor_log")" 'Unity log from unity-editor'
 
 output="$(run_step editmode 2 true)"
 check_equal 'failing tests keep exit code 2' "$(exit_code_of "$output")" 2
@@ -93,6 +99,9 @@ check_equal 'a later platform without results still fails the run' "$(exit_code_
 
 output="$(run_step standalone 0 true)"
 check_equal 'a standalone run with player results passes' "$(exit_code_of "$output")" 0
+check_equal 'player output appears once on the console' "$(grep -cF 'Unity log from UnityTestRunner-Standalone' <<< "$output")" 1
+player_log="$(find "$WORK" -name standalone-player.log -print -quit)"
+check_contains 'player output is kept as an artifact' "$(cat "$player_log")" 'Unity log from UnityTestRunner-Standalone'
 
 output="$(run_step standalone 0 false)"
 check_equal 'a standalone player without results fails' "$(exit_code_of "$output")" 1
