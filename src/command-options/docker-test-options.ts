@@ -189,10 +189,9 @@ export class DockerTestOptions implements IOptions {
         default: 'unityci/editor',
       })
       .option('containerRegistryImageVersion', {
-        description: 'Container registry image rolling version. Only applies if customImage is not set.',
+        description: 'Pin the container image generation. By default, the CLI selects the first available official Unity image in generation order 3, 4.',
         type: 'string',
         demandOption: false,
-        default: '3',
       })
       .option('sshPublicKeysDirectoryPath', {
         description: 'Path to a directory containing SSH public keys to forward to the container.',

@@ -6,6 +6,7 @@ import { UnityBuildValidation } from "./unity/build-validation/unity-build-valid
 import { UnityBatchmodeFailure } from "./unity/unity-batchmode-failure.ts";
 import { UnityEnvironment } from "../logic/unity/environment.ts";
 import { SecretRedaction } from "./secret-redaction.ts";
+import { resolveOfficialUnityEditorImage } from "./unity/runner/resolve-editor-image.ts";
 
 /** UNITY_LICENSE/ANDROID_* etc. only make sense inside a Unity container. */
 function engineEnvVars(options: Options) {
@@ -102,6 +103,25 @@ class Docker {
     const { hostPlatform, hostOS, engine, activateOnly, runTests } = options;
 
     this.assertProjectPathIsMounted(options);
+
+    if (
+      engine === "unity" &&
+      !options.customImage &&
+      options.containerRegistryImageVersion === undefined &&
+      (!options.containerRegistryRepository || options.containerRegistryRepository === "unityci/editor") &&
+      /^unityci\/editor:(?:ubuntu|windows)-[\w.-]+-3$/.test(image)
+    ) {
+      image = await resolveOfficialUnityEditorImage(image, async (candidate) => {
+        try {
+          await System.run(`docker image inspect ${candidate}`, undefined, { silent: true });
+          return true;
+        } catch (error) {
+          if (error instanceof Error && error.message.includes(`No such image: ${candidate}`)) return false;
+          throw error;
+        }
+      });
+      log.info(`Using Unity editor image ${image}.`);
+    }
 
     log.warning(`running docker process for ${hostOS} (${hostPlatform})`);
 

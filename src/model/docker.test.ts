@@ -14,6 +14,27 @@ describe("Docker", () => {
     UnityBuildValidation.validateBuild = originalValidateBuild;
   });
 
+  it.each([undefined, "3"])("runs a cached official image once (generation pin %s)", async (pin) => {
+    const image = "unityci/editor:ubuntu-6000.7.0f1-linux-il2cpp-3";
+    const run = mock((_command: string) => Promise.resolve({ output: "", error: "" }));
+    System.run = run;
+    UnityBuildValidation.validateBuild = mock(() => {});
+    await Docker.run(image, {
+      hostOS: "linux",
+      hostPlatform: "linux",
+      currentWorkDir: "/home/runner/work/cli/cli",
+      homeDir: "/home/runner",
+      cliDistPath: "/home/runner/work/cli/cli/dist",
+      dockerWorkspacePath: "/github/workspace",
+      engine: "unity",
+      containerRegistryImageVersion: pin,
+    } as any);
+
+    expect(run.mock.calls.map(([command]) => command).filter((command) => command.startsWith("docker run")))
+      .toHaveLength(1);
+    expect(run).toHaveBeenCalledTimes(pin ? 1 : 2);
+  });
+
   it("skips build-output validation for activate-only runs (game-ci/unity-activate#111)", async () => {
     // Real bug: validateBuild() requires a "# Build results #" section,
     // which only a real build ever produces - it threw on every successful
