@@ -7,10 +7,22 @@ export class GitDetector {
     this.projectPath = projectPath;
   }
 
-  public async isGitRepository() {
-    const { status } = await System.run(`git -C '${this.projectPath}' rev-parse`, undefined, { silent: true});
+  /**
+   * Whether the project path lies inside a git work tree. A project without
+   * one (e.g. a Unity project around an embedded package's repository) is
+   * valid; so is a host without git. Both answer false instead of throwing,
+   * because System.run rejects on any non-zero exit.
+   */
+  public async isGitRepository(): Promise<boolean> {
+    try {
+      await System.run(`git -C '${this.projectPath}' rev-parse`, undefined, { silent: true });
 
-    return status?.code === 0;
+      return true;
+    } catch (error) {
+      log.debug(`Skipping git branch detection for ${this.projectPath}:`, (error as Error).message.trim());
+
+      return false;
+    }
   }
 
   public async getCurrentBranch() {
@@ -19,8 +31,7 @@ export class GitDetector {
 
     // Local
     if (!branchName) {
-      const { status, output } = await System.run('git branch --show-current', undefined, { cwd: this.projectPath });
-      if (!status?.success) throw new Error('did not expect "git branch --show-current"');
+      const { output } = await System.run('git branch --show-current', undefined, { cwd: this.projectPath });
       branchName = output;
     }
 
