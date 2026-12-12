@@ -113,6 +113,28 @@ Check 'a launch wrapper keeps the log on stdout' ((Get-StubArgv) -join '|') '-ba
 Check 'a launch wrapper keeps the log file' ((Get-Content $logPath) -join '|') "Unity line one|Unity l$([char]0xF6)g"
 Remove-Item Env:ENGINE_LAUNCH_WRAPPER
 
+# Unity that is still running: it prints one line, then waits (10s at most)
+# until that line is in the log file before it exits, and records whether it
+# was. Write-UnityOutput shows a line before it writes it to the file, so a
+# line in the file while Unity runs is already on the console.
+$liveExe = Join-Path $stubDir 'unity-live-stub'
+$seenMark = Join-Path $stubDir 'seen-while-running'
+Set-Content -Path $liveExe -Value @"
+#!/usr/bin/env bash
+echo 'Unity still running'
+for _ in `$(seq 100); do
+  if grep -q 'Unity still running' '$logPath' 2>/dev/null; then touch '$seenMark'; break; fi
+  sleep 0.1
+done
+echo 'Unity done'
+"@
+chmod +x $liveExe
+
+Remove-Item $seenMark -ErrorAction SilentlyContinue
+$shown = Invoke-UnityLaunch -ExePath $liveExe -LogPath $logPath *>&1 | Out-String
+Check 'a line reaches the console and the log while Unity still runs' (Test-Path $seenMark) $true
+Check 'the rest of the log follows when Unity exits' (($shown.Trim() -split '\r?\n') -join '|') 'Unity still running|Unity done'
+
 # PowerShell runs a GUI-subsystem executable such as Unity.exe in the background,
 # without waiting for it or setting $LASTEXITCODE, when it is the last command of
 # its pipeline (NativeCommandProcessor's _isRunningInBackground). Linux has no GUI

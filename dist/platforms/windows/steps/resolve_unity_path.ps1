@@ -153,7 +153,7 @@ function Close-UnityLog {
   }
 }
 
-# Shows each line of a Unity process's output as it arrives, and copies it to
+# Shows each line of a Unity process's output as it arrives, then copies it to
 # the log from Open-UnityLog when there is one.
 function Write-UnityOutput {
   param(
@@ -164,8 +164,8 @@ function Write-UnityOutput {
   )
 
   process {
-    if ($Log) { $Log.Writer.WriteLine($Line) }
     Write-Host $Line
+    if ($Log) { $Log.Writer.WriteLine($Line) }
   }
 }
 
