@@ -6,13 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 
 const SCRIPT = path.join(import.meta.dirname, 'publish-edge.ts');
-const COMMIT = 'c'.repeat(40);
-const OLD = 'a'.repeat(40);
 
 /**
  * Stands in for the gh CLI: records each call, one per line with arguments
  * separated by tabs, keeps uploaded checksum lists, and answers from
- * FAKE_* variables.
+ * FAKE_* variables and $FAKE_DIR/assets.tsv. `run download` lays out one
+ * folder per artifact, as gh does without --pattern merging.
  */
 const FAKE_GH = `#!/usr/bin/env bash
 set -euo pipefail
@@ -21,27 +20,57 @@ args="$*"
 case "$args" in
   "release view"*) [ "\${FAKE_RELEASE_EXISTS:-}" = 1 ] || exit 1 ;;
   "release upload"*) for file in "$@"; do case "$file" in *.txt) cp "$file" "$FAKE_DIR/";; esac; done ;;
-  "api repos/game-ci/cli/git/ref/tags/edge"*) echo "${OLD}" ;;
-  "api repos/game-ci/cli/compare/"*) echo "\${FAKE_COMPARE:-ahead}" ;;
+  "api repos/game-ci/cli/git/ref/tags/edge"*)
+    case "\${FAKE_EDGE:-missing}" in
+      missing) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+      error) echo "gh: Server Error (HTTP 502)" >&2; exit 1 ;;
+      *) echo "$FAKE_EDGE" ;;
+    esac ;;
   "api repos/game-ci/cli/releases/tags/edge"*) echo 7 ;;
   "api --paginate repos/game-ci/cli/releases/7/assets"*) cat "$FAKE_DIR/assets.tsv" ;;
+  "run list"*) echo 4242 ;;
+  "run download"*)
+    dir="$(echo "$args" | sed -E 's/.*--dir ([^ ]+).*/\\1/')"
+    for name in game-ci-linux-x64.tar.gz game-ci-windows-x64.zip game-ci-linux-x64; do
+      mkdir -p "$dir/$name"; echo "$name" > "$dir/$name/$name"
+    done ;;
 esac
 `;
 
 let work: string;
+let checkout: string;
 let binaries: string;
+/** Commits of main in the checkout, oldest first. */
+let history: string[];
 
-const run = (mode: string, env: Record<string, string> = {}) =>
-  spawnSync('bun', [SCRIPT, mode, binaries, COMMIT], {
+const git = (...args: string[]) => {
+  const result = spawnSync('git', args, { cwd: checkout, encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr}`);
+  return result.stdout.trim();
+};
+
+const run = (args: string[], env: Record<string, string> = {}) =>
+  spawnSync('bun', [SCRIPT, ...args], {
+    cwd: checkout,
     encoding: 'utf8',
     env: {
       ...process.env,
       PATH: `${path.join(work, 'bin')}:${process.env.PATH}`,
       GITHUB_REPOSITORY: 'game-ci/cli',
       FAKE_DIR: work,
+      FAKE_RELEASE_EXISTS: '1',
       ...env,
     },
   });
+
+const publishedCommits = (...commits: string[]) =>
+  fs.writeFileSync(
+    path.join(work, 'assets.tsv'),
+    [
+      ...commits.map((commit, index) => `${index + 1}\tgame-ci-linux-x64-${commit}.tar.gz\t2026-01-0${index + 1}T00:00:00Z`),
+      `99\tgame-ci-linux-x64.tar.gz\t2026-01-01T00:00:00Z`,
+    ].join('\n') + '\n',
+  );
 
 const calls = () =>
   (fs.existsSync(path.join(work, 'calls')) ? fs.readFileSync(path.join(work, 'calls'), 'utf8') : '')
@@ -62,21 +91,24 @@ const sha256 = (contents: string) => createHash('sha256').update(contents).diges
 describe('publish-edge', () => {
   beforeEach(() => {
     work = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-edge-'));
+    checkout = path.join(work, 'checkout');
     binaries = path.join(work, 'binaries');
     fs.mkdirSync(path.join(work, 'bin'));
     fs.writeFileSync(path.join(work, 'bin', 'gh'), FAKE_GH, { mode: 0o755 });
+
+    fs.mkdirSync(checkout);
+    git('init', '--quiet');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'test');
+    history = ['one', 'two', 'three'].map((name) => {
+      git('commit', '--quiet', '--allow-empty', '-m', name);
+      return git('rev-parse', 'HEAD');
+    });
+
     fs.mkdirSync(binaries);
-    for (const name of ['game-ci-linux-x64.tar.gz', 'game-ci-linux-arm64.tar.gz', 'game-ci-windows-x64.zip', 'game-ci-linux-x64']) {
+    for (const name of ['game-ci-linux-x64.tar.gz', 'game-ci-linux-arm64.tar.gz', 'game-ci-windows-x64.zip']) {
       fs.writeFileSync(path.join(binaries, name), name);
     }
-    fs.writeFileSync(
-      path.join(work, 'assets.tsv'),
-      [
-        `1\tgame-ci-linux-x64-${OLD}.tar.gz\t2026-01-01T00:00:00Z`,
-        `2\tgame-ci-linux-x64-${COMMIT}.tar.gz\t2026-01-02T00:00:00Z`,
-        `3\tgame-ci-linux-x64.tar.gz\t2026-01-02T00:00:00Z`,
-      ].join('\n') + '\n',
-    );
   });
 
   afterEach(() => {
@@ -85,35 +117,37 @@ describe('publish-edge', () => {
 
   describe('commit', () => {
     it('creates the edge prerelease, never as latest, when it does not exist yet', () => {
-      const result = run('commit');
+      const result = run(['commit', binaries, history[2]], { FAKE_RELEASE_EXISTS: '' });
 
       expect(result.status).toBe(0);
       const [create] = callsStartingWith('release', 'create', 'edge');
       expect(create).toContain('--prerelease');
       expect(create).toContain('--latest=false');
-      expect(create[create.indexOf('--target') + 1]).toBe(COMMIT);
+      expect(create[create.indexOf('--target') + 1]).toBe(history[2]);
     });
 
     it('uploads the Linux archives under per-commit names with their checksums', () => {
-      const result = run('commit', { FAKE_RELEASE_EXISTS: '1' });
+      const commit = history[2];
+
+      const result = run(['commit', binaries, commit]);
 
       expect(result.status).toBe(0);
       expect(callsStartingWith('release', 'create')).toEqual([]);
       expect(uploadedNames().sort()).toEqual([
-        `checksums-${COMMIT}.txt`,
-        `game-ci-linux-arm64-${COMMIT}.tar.gz`,
-        `game-ci-linux-x64-${COMMIT}.tar.gz`,
+        `checksums-${commit}.txt`,
+        `game-ci-linux-arm64-${commit}.tar.gz`,
+        `game-ci-linux-x64-${commit}.tar.gz`,
       ]);
-      expect(fs.readFileSync(path.join(work, `checksums-${COMMIT}.txt`), 'utf8')).toBe(
-        `${sha256('game-ci-linux-x64.tar.gz')}  game-ci-linux-x64-${COMMIT}.tar.gz\n` +
-          `${sha256('game-ci-linux-arm64.tar.gz')}  game-ci-linux-arm64-${COMMIT}.tar.gz\n`,
+      expect(fs.readFileSync(path.join(work, `checksums-${commit}.txt`), 'utf8')).toBe(
+        `${sha256('game-ci-linux-x64.tar.gz')}  game-ci-linux-x64-${commit}.tar.gz\n` +
+          `${sha256('game-ci-linux-arm64.tar.gz')}  game-ci-linux-arm64-${commit}.tar.gz\n`,
       );
     });
 
     it('fails when a Linux archive is missing', () => {
       fs.rmSync(path.join(binaries, 'game-ci-linux-arm64.tar.gz'));
 
-      const result = run('commit', { FAKE_RELEASE_EXISTS: '1' });
+      const result = run(['commit', binaries, history[2]]);
 
       expect(result.status).toBe(1);
       expect(result.stderr).toContain('game-ci-linux-arm64.tar.gz is missing');
@@ -122,14 +156,16 @@ describe('publish-edge', () => {
   });
 
   describe('rolling', () => {
-    it('moves edge to the commit and replaces every rolling asset', () => {
-      const result = run('rolling', { FAKE_RELEASE_EXISTS: '1' });
+    it("publishes the newest published commit's build, even from an older commit's run", () => {
+      publishedCommits(history[2], history[1]);
+
+      const result = run(['rolling', history[1]], { FAKE_EDGE: history[0] });
 
       expect(result.status).toBe(0);
+      expect(callsStartingWith('run', 'list')[0]).toContain(history[2]);
       const [move] = callsStartingWith('api', '-X', 'PATCH', 'repos/game-ci/cli/git/refs/tags/edge');
-      expect(move).toContain(`sha=${COMMIT}`);
+      expect(move).toContain(`sha=${history[2]}`);
       expect(uploadedNames()).toEqual([
-        'game-ci-linux-arm64.tar.gz',
         'game-ci-linux-x64',
         'game-ci-linux-x64.tar.gz',
         'game-ci-windows-x64.zip',
@@ -138,21 +174,56 @@ describe('publish-edge', () => {
       expect(callsStartingWith('release', 'edit', 'edge')[0]).toContain('--latest=false');
     });
 
-    it('leaves edge alone when it already holds a newer commit', () => {
-      const result = run('rolling', { FAKE_RELEASE_EXISTS: '1', FAKE_COMPARE: 'behind' });
+    it('creates the edge tag when it does not exist yet', () => {
+      publishedCommits(history[0]);
+
+      const result = run(['rolling', history[0]], { FAKE_EDGE: 'missing' });
 
       expect(result.status).toBe(0);
+      expect(uploadedNames()).toContain('checksums.txt');
+    });
+
+    it('leaves edge alone when it already holds the newest published commit or a newer one', () => {
+      publishedCommits(history[0], history[1]);
+
+      const result = run(['rolling', history[1]], { FAKE_EDGE: history[2] });
+
+      expect(result.status).toBe(0);
+      expect(callsStartingWith('api', '-X', 'PATCH')).toEqual([]);
+      expect(callsStartingWith('run', 'download')).toEqual([]);
+      expect(uploadedNames()).toEqual([]);
+    });
+
+    it('stops without publishing when the edge tag cannot be read', () => {
+      publishedCommits(history[2]);
+
+      const result = run(['rolling', history[2]], { FAKE_EDGE: 'error' });
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('HTTP 502');
       expect(callsStartingWith('api', '-X', 'PATCH')).toEqual([]);
       expect(uploadedNames()).toEqual([]);
     });
 
     it('deletes the per-commit assets of commits past the retention count', () => {
-      const result = run('rolling', { FAKE_RELEASE_EXISTS: '1', EDGE_KEEP_COMMITS: '1' });
+      publishedCommits(history[0], history[1]);
+
+      const result = run(['rolling', history[1]], { FAKE_EDGE: history[1], EDGE_KEEP_COMMITS: '1' });
 
       expect(result.status).toBe(0);
       expect(callsStartingWith('api', '-X', 'DELETE').map((call) => call[3])).toEqual([
         'repos/game-ci/cli/releases/assets/1',
       ]);
+    });
+
+    it('refuses a retention count that would delete everything, before touching anything', () => {
+      publishedCommits(history[0], history[1]);
+
+      const result = run(['rolling', history[1]], { EDGE_KEEP_COMMITS: 'oops' });
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('EDGE_KEEP_COMMITS');
+      expect(calls()).toEqual([]);
     });
   });
 });

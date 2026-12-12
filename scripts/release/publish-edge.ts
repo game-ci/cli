@@ -6,12 +6,15 @@
  *     checksums-<sha>.txt. Never overwrites another commit's assets, so it
  *     needs no serialising.
  *
- *   bun scripts/release/publish-edge.ts rolling <dir> <sha>
- *     Moves the `edge` tag to <sha> and replaces the rolling assets with every
- *     file in <dir>, unless `edge` already holds a newer commit; then deletes
- *     the per-commit assets of all but the newest EDGE_KEEP_COMMITS commits.
+ *   bun scripts/release/publish-edge.ts rolling <sha>
+ *     Finds the newest commit with per-commit assets (by git ancestry, so run
+ *     from a checkout of main with full history), and unless `edge` already
+ *     holds it or a newer commit, moves the tag there and replaces the
+ *     rolling assets with that commit's build, downloaded from its run. Then
+ *     deletes the per-commit assets of all but the newest EDGE_KEEP_COMMITS
+ *     (default 100) commits.
  *
- * Needs GH_TOKEN with contents: write, and GITHUB_REPOSITORY.
+ * Needs GH_TOKEN with contents: write and actions: read, and GITHUB_REPOSITORY.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -22,7 +25,7 @@ import { EdgeAssets, type ReleaseAsset } from './edge-assets';
 
 const TAG = 'edge';
 const PER_COMMIT_ARCHIVES = ['game-ci-linux-x64.tar.gz', 'game-ci-linux-arm64.tar.gz'];
-const KEEP_COMMITS = Number(process.env.EDGE_KEEP_COMMITS || 100);
+const WORKFLOW = 'publish-edge.yml';
 
 const fail = (message: string): never => {
   console.error(`publish-edge: ${message}`);
@@ -30,6 +33,14 @@ const fail = (message: string): never => {
 };
 
 const repo = process.env.GITHUB_REPOSITORY || fail('GITHUB_REPOSITORY is not set.');
+
+const KEEP_COMMITS = (() => {
+  try {
+    return EdgeAssets.keepCommits(process.env.EDGE_KEEP_COMMITS);
+  } catch (error) {
+    return fail((error as Error).message);
+  }
+})();
 
 type GhResult = { ok: boolean; stdout: string; stderr: string };
 
@@ -93,20 +104,44 @@ const publishCommit = (dir: string, commit: string) => {
   }
 };
 
-/** Whether `edge` already points at a commit this one does not descend from. */
-const edgeIsNewer = (commit: string): boolean => {
+/** Where `edge` points, or null when the tag does not exist yet. Any other failure stops the run. */
+const edgeCommit = (): string | null => {
   const current = gh('api', `repos/${repo}/git/ref/tags/${TAG}`, '--jq', '.object.sha');
-  if (!current.ok) return false;
-  const edgeCommit = current.stdout.trim();
-  const status = ghOrFail('api', `repos/${repo}/compare/${edgeCommit}...${commit}`, '--jq', '.status').trim();
-  console.log(`${TAG} is at ${edgeCommit}; ${commit} is ${status} of it.`);
+  if (current.ok) return current.stdout.trim();
+  if (/HTTP 404|Not Found/.test(current.stderr)) return null;
 
-  return status === 'behind';
+  return fail(`could not read the ${TAG} tag: ${current.stderr.trim()}`);
+};
+
+/** Whether `older` is `newer` or one of its ancestors in this checkout; null when git does not know either. */
+const isAncestor = (older: string, newer: string): boolean | null => {
+  const result = spawnSync('git', ['merge-base', '--is-ancestor', older, newer], { stdio: 'ignore' });
+  if (result.status === 0) return true;
+  if (result.status === 1) return false;
+
+  return null;
 };
 
 const moveTag = (commit: string) => {
   const moved = gh('api', '-X', 'PATCH', `repos/${repo}/git/refs/tags/${TAG}`, '-f', `sha=${commit}`, '-F', 'force=true');
   if (!moved.ok) ghOrFail('api', '-X', 'POST', `repos/${repo}/git/refs`, '-f', `ref=refs/tags/${TAG}`, '-f', `sha=${commit}`);
+};
+
+/** Every file of the build workflow's artifacts for `commit`, downloaded from its run. */
+const downloadBuild = (commit: string, into: string): string[] => {
+  const runId = ghOrFail(
+    'run', 'list', '--repo', repo, '--workflow', WORKFLOW, '--commit', commit,
+    '--json', 'databaseId', '--jq', '.[0].databaseId',
+  ).trim();
+  if (!runId) fail(`no ${WORKFLOW} run found for ${commit}.`);
+  console.log(`Downloading the build of ${commit} from run ${runId}`);
+  ghOrFail('run', 'download', runId, '--repo', repo, '--dir', into, '--pattern', 'game-ci-*');
+
+  return fs
+    .readdirSync(into, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.startsWith('game-ci-') && EdgeAssets.commitOf(entry.name) === null)
+    .map((entry) => path.join(entry.parentPath, entry.name))
+    .sort((a, b) => path.basename(a).localeCompare(path.basename(b)));
 };
 
 const releaseAssets = (): (ReleaseAsset & { id: number })[] => {
@@ -125,8 +160,7 @@ const releaseAssets = (): (ReleaseAsset & { id: number })[] => {
     });
 };
 
-const prune = () => {
-  const assets = releaseAssets();
+const prune = (assets: (ReleaseAsset & { id: number })[]) => {
   const stale = new Set(EdgeAssets.stale(assets, KEEP_COMMITS));
   for (const asset of assets.filter((candidate) => stale.has(candidate.name))) {
     console.log(`Deleting ${asset.name}`);
@@ -135,32 +169,46 @@ const prune = () => {
   console.log(`Kept per-commit assets of the newest ${KEEP_COMMITS} commits; deleted ${stale.size} stale assets.`);
 };
 
-const publishRolling = (dir: string, commit: string) => {
+/**
+ * Publishes the newest commit whose per-commit assets are up, not
+ * necessarily the one that started this run: GitHub keeps one waiting job
+ * per concurrency group, so a newer commit's rolling job can be replaced by
+ * an older one's that finished building later. Whichever runs publishes the
+ * newest build there is.
+ */
+const publishRolling = (commit: string) => {
   ensureRelease(commit);
-  if (edgeIsNewer(commit)) {
-    console.log(`Leaving the rolling assets alone: ${TAG} already holds a newer commit.`);
-  } else {
-    const files = fs
-      .readdirSync(dir)
-      .filter((name) => name.startsWith('game-ci-') && EdgeAssets.commitOf(name) === null)
-      .sort()
-      .map((name) => path.join(dir, name));
-    if (files.length === 0) fail(`no game-ci-* assets in ${dir}.`);
-    const checksums = path.join(dir, 'checksums.txt');
-    fs.writeFileSync(checksums, checksumList(files));
+  const assets = releaseAssets();
+  const published = [...new Set(assets.map((asset) => EdgeAssets.commitOf(asset.name)).filter((sha) => sha !== null))];
+  const target = EdgeAssets.newest(published, isAncestor) ?? fail('no published commit is known to this checkout.');
+  const current = edgeCommit();
+  console.log(`Newest published commit: ${target}; ${TAG} is at ${current ?? '(no tag yet)'}.`);
 
-    moveTag(commit);
-    upload([...files, checksums]);
-    ghOrFail('release', 'edit', TAG, '--repo', repo, '--prerelease', '--latest=false', '--notes', notes(commit));
-    console.log(`${TAG} now holds ${commit}.`);
+  if (current && isAncestor(target, current)) {
+    console.log(`Leaving the rolling assets alone: ${TAG} already holds ${target} or a newer commit.`);
+  } else {
+    const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-rolling-'));
+    try {
+      const files = downloadBuild(target, staging);
+      if (files.length === 0) fail(`the build of ${target} has no game-ci-* assets.`);
+      const checksums = path.join(staging, 'checksums.txt');
+      fs.writeFileSync(checksums, checksumList(files));
+
+      moveTag(target);
+      upload([...files, checksums]);
+      ghOrFail('release', 'edit', TAG, '--repo', repo, '--prerelease', '--latest=false', '--notes', notes(target));
+      console.log(`${TAG} now holds ${target}.`);
+    } finally {
+      fs.rmSync(staging, { recursive: true, force: true });
+    }
   }
-  prune();
+  prune(assets);
 };
 
-const [mode, dir, commit] = process.argv.slice(2);
-if (!dir || !commit) fail('usage: publish-edge.ts commit|rolling <dir> <sha>');
+const [mode, ...args] = process.argv.slice(2);
+const commit = args.at(-1) ?? '';
 if (!/^[0-9a-f]{40}$/.test(commit)) fail(`expected a full commit SHA, got '${commit}'.`);
 
-if (mode === 'commit') publishCommit(dir, commit);
-else if (mode === 'rolling') publishRolling(dir, commit);
-else fail(`unknown mode '${mode}'; expected commit or rolling.`);
+if (mode === 'commit' && args.length === 2) publishCommit(args[0], commit);
+else if (mode === 'rolling' && args.length === 1) publishRolling(commit);
+else fail('usage: publish-edge.ts commit <dir> <sha> | rolling <sha>');

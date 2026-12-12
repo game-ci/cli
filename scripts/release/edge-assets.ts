@@ -21,7 +21,38 @@ const splitExtension = (name: string): [string, string] => {
   return match ? [match[1], match[2]] : [name, ''];
 };
 
+const DEFAULT_KEEP_COMMITS = 100;
+
 export const EdgeAssets = {
+  /**
+   * How many commits keep their per-commit assets. Anything but a positive
+   * whole number is refused: slice(0, NaN) keeps nothing, so a typo would
+   * delete every per-commit asset, the current commit's included.
+   */
+  keepCommits: (configured: string | undefined): number => {
+    if (configured === undefined) return DEFAULT_KEEP_COMMITS;
+    if (!/^[1-9][0-9]*$/.test(configured)) {
+      throw new Error(`EDGE_KEEP_COMMITS must be a positive whole number, got '${configured}'.`);
+    }
+
+    return Number(configured);
+  },
+
+  /**
+   * The commit all the others lead to. isAncestor answers whether the first
+   * commit is the second or one of its ancestors, or null when git does not
+   * know one of them; unknown commits are skipped.
+   */
+  newest: (commits: readonly string[], isAncestor: (older: string, newer: string) => boolean | null): string | null => {
+    let newest: string | null = null;
+    for (const commit of commits) {
+      if (isAncestor(commit, commit) === null) continue;
+      if (newest === null || isAncestor(newest, commit)) newest = commit;
+    }
+
+    return newest;
+  },
+
   forCommit: (assetName: string, commit: string): string => {
     if (!FULL_SHA.test(commit)) throw new Error(`Expected a full commit SHA, got '${commit}'.`);
     const [stem, extension] = splitExtension(assetName);
