@@ -162,7 +162,9 @@ describe('publish-edge', () => {
       const result = run(['rolling', history[1]], { FAKE_EDGE: history[0] });
 
       expect(result.status).toBe(0);
-      expect(callsStartingWith('run', 'list')[0]).toContain(history[2]);
+      const [list] = callsStartingWith('run', 'list');
+      expect(list[list.indexOf('--commit') + 1]).toBe(history[2]);
+      expect(list[list.indexOf('--branch') + 1]).toBe('main');
       const [move] = callsStartingWith('api', '-X', 'PATCH', 'repos/game-ci/cli/git/refs/tags/edge');
       expect(move).toContain(`sha=${history[2]}`);
       expect(uploadedNames()).toEqual([
@@ -183,7 +185,16 @@ describe('publish-edge', () => {
       expect(uploadedNames()).toContain('checksums.txt');
     });
 
-    it('leaves edge alone when it already holds the newest published commit or a newer one', () => {
+    it('completes the rolling assets when edge already points at the newest commit', () => {
+      publishedCommits(history[1]);
+
+      const result = run(['rolling', history[1]], { FAKE_EDGE: history[1] });
+
+      expect(result.status).toBe(0);
+      expect(uploadedNames()).toContain('checksums.txt');
+    });
+
+    it('leaves edge alone when it already holds a newer commit', () => {
       publishedCommits(history[0], history[1]);
 
       const result = run(['rolling', history[1]], { FAKE_EDGE: history[2] });

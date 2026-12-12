@@ -9,7 +9,7 @@
  *   bun scripts/release/publish-edge.ts rolling <sha>
  *     Finds the newest commit with per-commit assets (by git ancestry, so run
  *     from a checkout of main with full history), and unless `edge` already
- *     holds it or a newer commit, moves the tag there and replaces the
+ *     holds a newer commit, moves the tag there and replaces the
  *     rolling assets with that commit's build, downloaded from its run. Then
  *     deletes the per-commit assets of all but the newest EDGE_KEEP_COMMITS
  *     (default 100) commits.
@@ -130,7 +130,7 @@ const moveTag = (commit: string) => {
 /** Every file of the build workflow's artifacts for `commit`, downloaded from its run. */
 const downloadBuild = (commit: string, into: string): string[] => {
   const runId = ghOrFail(
-    'run', 'list', '--repo', repo, '--workflow', WORKFLOW, '--commit', commit,
+    'run', 'list', '--repo', repo, '--workflow', WORKFLOW, '--commit', commit, '--branch', 'main',
     '--json', 'databaseId', '--jq', '.[0].databaseId',
   ).trim();
   if (!runId) fail(`no ${WORKFLOW} run found for ${commit}.`);
@@ -184,8 +184,11 @@ const publishRolling = (commit: string) => {
   const current = edgeCommit();
   console.log(`Newest published commit: ${target}; ${TAG} is at ${current ?? '(no tag yet)'}.`);
 
-  if (current && isAncestor(target, current)) {
-    console.log(`Leaving the rolling assets alone: ${TAG} already holds ${target} or a newer commit.`);
+  // Only a strictly newer edge is left alone: at the target itself, the
+  // rolling assets may be missing (the commit job creates the tag; an upload
+  // may have failed after the tag moved), and uploading them again is safe.
+  if (current && current !== target && isAncestor(target, current)) {
+    console.log(`Leaving the rolling assets alone: ${TAG} already holds a newer commit.`);
   } else {
     const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-rolling-'));
     try {
