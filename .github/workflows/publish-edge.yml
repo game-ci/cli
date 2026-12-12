@@ -1,0 +1,76 @@
+name: Publish Edge Build
+
+# Every push to main is built and published to the rolling `edge`
+# prerelease: the latest build under the usual asset names, plus the Linux
+# archives of each of the last 100 commits under per-commit names, which
+# remote build containers download to match the CLI that dispatched them.
+# `edge` is a prerelease and never `latest`, so install.sh, Homebrew and
+# Scoop keep resolving tagged releases only.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build
+    uses: ./.github/workflows/build-cli.yml
+    with:
+      ref: ${{ github.sha }}
+
+  # Not serialised: per-commit names never collide, so every commit lands even
+  # when pushes overlap.
+  commit:
+    name: Publish this commit's Linux archives
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Download the Linux archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: game-ci-linux-*.tar.gz
+          path: binaries
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/release/publish-edge.ts commit binaries "$GITHUB_SHA"
+
+  # Serialised, and a queued run supersedes a waiting older one: the rolling
+  # assets only ever need the newest commit. The script also refuses to move
+  # `edge` backwards should runs finish out of order.
+  rolling:
+    name: Update the rolling edge assets
+    needs: commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: publish-edge-rolling
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Download every build
+        uses: actions/download-artifact@v4
+        with:
+          path: binaries
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/release/publish-edge.ts rolling binaries "$GITHUB_SHA"
