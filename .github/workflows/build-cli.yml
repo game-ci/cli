@@ -1,0 +1,143 @@
+name: Build CLI Binaries
+
+# Compiles and packs the CLI for every platform, uploading each archive and
+# bare binary as an artifact of the calling run. Shared by release-cli.yml
+# (tagged releases) and publish-edge.yml (every push to main), so both ship
+# identically packed builds.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to build.
+        required: true
+        type: string
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-latest
+            bun-target: bun-linux-x64
+            binary: game-ci
+            asset: game-ci-linux-x64.tar.gz
+            binary_asset: game-ci-linux-x64
+          - target: linux-arm64
+            runner: ubuntu-latest
+            bun-target: bun-linux-arm64
+            binary: game-ci
+            asset: game-ci-linux-arm64.tar.gz
+            binary_asset: game-ci-linux-arm64
+          - target: macos-x64
+            runner: macos-latest
+            bun-target: bun-darwin-x64
+            binary: game-ci
+            asset: game-ci-macos-x64.tar.gz
+            binary_asset: game-ci-macos-x64
+          - target: macos-arm64
+            runner: macos-latest
+            bun-target: bun-darwin-arm64
+            binary: game-ci
+            asset: game-ci-macos-arm64.tar.gz
+            binary_asset: game-ci-macos-arm64
+          - target: windows-x64
+            runner: windows-latest
+            bun-target: bun-windows-x64
+            binary: game-ci.exe
+            asset: game-ci-windows-x64.zip
+            binary_asset: game-ci-windows-x64.exe
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      # Pinned, unlike this repo's other bun-version: latest workflows:
+      # v0.1.15's release build failed on all three "Verify binary
+      # (native only)" runners (windows-x64, linux-x64, macos-arm64) with
+      # `error: Cannot find module './src/cat' from '.../game-ci[.exe]'`
+      # under Bun v1.4.0's --compile bundler - a transitive dependency's
+      # dynamic-require pattern that v1.4.0 no longer resolves correctly
+      # inside a standalone binary (no `./src/cat` exists anywhere in this
+      # repo's own source, so this isn't a game-ci/cli bug to fix here).
+      # 1.3.13 is the last version confirmed to compile cleanly. Bump this
+      # deliberately once a Bun release is confirmed to build clean again,
+      # not by drifting back to `latest` and re-breaking every release.
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.13
+
+      - name: Install dependencies
+        run: bun install
+
+      # Regenerated rather than trusted from the checkout, so a release can
+      # never ship a binary whose embedded assets are stale relative to
+      # dist/. tests.yml separately fails the PR if the committed copy drifts.
+      - name: Generate embedded assets
+        run: bun run build:assets
+
+      - name: Build standalone binary
+        run: bun build src/index.ts --compile --target ${{ matrix.bun-target }} --outfile pkg/${{ matrix.binary }}
+
+      # The binary now carries its own copy of dist/ and extracts it to a
+      # content-addressed cache on first run, so it no longer NEEDS a sibling
+      # dist/ (game-ci/cli#73). The archive keeps shipping one anyway: the
+      # published unity-builder@v6.0.0-beta.1 is immutable, defaults to
+      # cliVersion "latest", and downloads these archives - dropping dist/
+      # from them would break it retroactively. It is now a compatibility
+      # shell rather than a functional requirement, and also serves as the
+      # fallback when the extraction cache can't be written.
+      - name: Copy static assets alongside the binary
+        shell: bash
+        run: cp -r dist pkg/dist
+
+      - name: Verify binary (native only)
+        if: >-
+          (matrix.target == 'macos-arm64' && runner.arch == 'ARM64') ||
+          (matrix.target == 'macos-x64' && runner.arch == 'X64') ||
+          (matrix.target == 'linux-x64') ||
+          (matrix.target == 'windows-x64')
+        run: ./pkg/${{ matrix.binary }} --help
+        shell: bash
+
+      - name: Package archive (unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: tar -czf ${{ matrix.asset }} -C pkg .
+
+      - name: Package archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path pkg\* -DestinationPath ${{ matrix.asset }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+      # Published alongside the archive for packaging that expects a single
+      # file (ubi, mise, and anything that extracts one binary and discards
+      # the rest). That shape used to be actively broken - it produced a
+      # binary that ran `--help` fine and then failed on any real build,
+      # because dist/ was left behind - and is safe now the assets are
+      # embedded.
+      # Renamed to the per-target asset name before upload: the checksums job
+      # downloads every artifact with merge-multiple, which merges by
+      # filename, so four bare binaries all called "game-ci" would collide
+      # and silently overwrite each other.
+      - name: Name the bare binary per target
+        shell: bash
+        run: cp "pkg/${{ matrix.binary }}" "${{ matrix.binary_asset }}"
+
+      - name: Upload bare binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.binary_asset }}
+          path: ${{ matrix.binary_asset }}
+
