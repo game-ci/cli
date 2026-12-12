@@ -12,6 +12,12 @@ on:
         description: Commit to build.
         required: true
         type: string
+      release:
+        description: >-
+          What the binary reports itself as (--version), and which build remote
+          containers download to match it: a release tag, or edge.
+        required: true
+        type: string
 
 jobs:
   build:
@@ -82,7 +88,13 @@ jobs:
         run: bun run build:assets
 
       - name: Build standalone binary
-        run: bun build src/index.ts --compile --target ${{ matrix.bun-target }} --outfile pkg/${{ matrix.binary }}
+        shell: bash
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          bun build src/index.ts --compile --target ${{ matrix.bun-target }} --outfile pkg/${{ matrix.binary }} \
+            --define "GAME_CI_BUILD_RELEASE=\"$RELEASE\"" \
+            --define "GAME_CI_BUILD_COMMIT=\"$(git rev-parse HEAD)\""
 
       # The binary now carries its own copy of dist/ and extracts it to a
       # content-addressed cache on first run, so it no longer NEEDS a sibling
@@ -102,7 +114,13 @@ jobs:
           (matrix.target == 'macos-x64' && runner.arch == 'X64') ||
           (matrix.target == 'linux-x64') ||
           (matrix.target == 'windows-x64')
-        run: ./pkg/${{ matrix.binary }} --help
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          ./pkg/${{ matrix.binary }} --help
+          expected="$RELEASE (commit $(git rev-parse HEAD | cut -c1-12))"
+          actual="$(./pkg/${{ matrix.binary }} --version | tr -d '\r')"
+          [ "$actual" = "$expected" ] || { echo "::error::--version reports '$actual', expected '$expected'"; exit 1; }
         shell: bash
 
       - name: Package archive (unix)

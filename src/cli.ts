@@ -1,5 +1,6 @@
 import { yaml, yargs, getHomeDir, __dirname, isCompiledBinary, path, process, fs } from "./dependencies.ts";
 import type { YargsInstance, YargsArguments } from "./dependencies.ts";
+import { CliBuild } from "./model/cli-build.ts";
 import { CliCommand } from "./model/cli-command.ts";
 import { CommandInterface } from "./command/command-interface.ts";
 import { configureLogger } from "./middleware/logger-verbosity/index.ts";
@@ -242,6 +243,9 @@ export class Cli {
           default: false,
         })
         .default([{ logLevel: "placeholder" }, { logLevelName: "placeholder" }])
+        // The first parse is the one that answers --version; left to yargs, it
+        // reports package.json's version, which releases do not bump.
+        .version(CliBuild.describe(CliBuild.current()))
         .middleware([configureLogger], true)
         .parseAsync();
     });
