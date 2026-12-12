@@ -14464,6 +14464,7 @@ var init_secret_redaction = __esm(() => {
 
 // src/model/system/system.ts
 import { spawn } from "node:child_process";
+import { constants } from "node:os";
 import { StringDecoder } from "node:string_decoder";
 
 class System {
@@ -14527,12 +14528,12 @@ class System {
           liveErr.write(chunk);
         }
       });
-      proc.on("close", (code) => {
+      proc.on("close", (code, signal) => {
         if (!options.silent) {
           liveOut.end();
           liveErr.end();
         }
-        const exitCode = code ?? 1;
+        const exitCode = code ?? (signal ? 128 + constants.signals[signal] : 1);
         runResult.status = { success: exitCode === 0, code: exitCode };
         if (exitCode !== 0) {
           const errorMessage = runResult.output && options.silent ? `${runResult.error}
@@ -14541,7 +14542,7 @@ class System {
 
 Output before the error:
 ${runResult.output}` : runResult.error || `Command exited with code ${exitCode}`;
-          reject(Object.assign(new Error(errorMessage), { stdout: runResult.output, stderr: runResult.error }));
+          reject(Object.assign(new Error(errorMessage), { exitCode, signal, stdout: runResult.output, stderr: runResult.error }));
           return;
         }
         if (log.isVeryVerbose && options.silent) {
@@ -15006,6 +15007,16 @@ class Docker {
           For more information see:
             https://docs.microsoft.com/en-us/virtualization/windowscontainers/quick-start/set-up-environment?tabs=dockerce#prerequisites
         `);
+      }
+      if (engine === "unity" && typeof error.exitCode === "number") {
+        const inferredSignal = { 130: "SIGINT", 137: "SIGKILL", 143: "SIGTERM" }[error.exitCode];
+        const signal = error.signal || inferredSignal;
+        const detail = error.signal ? ` (${error.signal})` : inferredSignal ? ` (consistent with ${inferredSignal})` : "";
+        const status = `Docker run exited with code ${error.exitCode}${detail}.`;
+        if (signal) {
+          throw new Error(`${status} Check the job summary for a cancellation, timeout, or runner shutdown reason. The exit status does not identify what sent the signal.`);
+        }
+        throw new Error(`${status} Check the Docker and Unity output immediately above for the first error.`);
       }
       throw error;
     }
