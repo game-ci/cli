@@ -155,4 +155,22 @@ describe('generate-embedded-assets', () => {
     expect(result.status).toBe(0);
     expect(embeddedFiles().has('index.js')).toBe(false);
   });
+  it('rehashes an edit git would otherwise mistake for clean (racy git)', () => {
+    git('config', 'core.trustctime', 'false');
+    const step = path.join(repo, 'dist', 'step.sh');
+    write('dist/step.sh', 'echo AAAA\n');
+    git('add', 'dist');
+    // Backdated, so a copy made now is not in the same second as the stage.
+    const staged = new Date(fs.statSync(step).mtimeMs - 10_000);
+    fs.utimesSync(step, staged, staged);
+    git('update-index', '--refresh');
+    write('dist/step.sh', 'echo BBBB\n');
+    fs.utimesSync(step, staged, staged);
+    fs.utimesSync(path.join(repo, '.git', 'index'), staged, staged);
+
+    const result = generate();
+
+    expect(result.status).toBe(0);
+    expect(embeddedFiles().get('step.sh')).toBe('echo BBBB\n');
+  });
 });

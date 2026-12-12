@@ -91,7 +91,10 @@ function stageIntoTemporaryIndex() {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'embedded-assets-index-'));
   const env = { ...process.env, GIT_INDEX_FILE: path.join(scratch, 'index') };
   try {
-    if (fs.existsSync(realIndex)) fs.copyFileSync(realIndex, env.GIT_INDEX_FILE);
+    // Keeps the index's own mtime: git rehashes entries modified in the same
+    // second as the index was written ("racy git"). A copy stamped now would
+    // make git trust their cached stat data and miss a same-size edit.
+    if (fs.existsSync(realIndex)) fs.cpSync(realIndex, env.GIT_INDEX_FILE, { preserveTimestamps: true });
     git(['add', '--all', '--', 'dist'], { env });
     return git(['ls-files', '--stage', '--', 'dist'], { env, encoding: 'utf8' });
   } finally {
