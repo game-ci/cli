@@ -3,7 +3,7 @@ export { TestFilterResolutionService } from './test-filter-resolution-service';
 export { TaxonomyFilterService } from './taxonomy-filter-service';
 export { TestResultReporter } from './test-result-reporter';
 export { TestWorkflowService } from './test-workflow-service';
-export {
+export type {
   LegacyTaxonomyFilters,
   ResolvedTestFilter,
   TestCategoryFilterDefinition,
