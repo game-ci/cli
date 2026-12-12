@@ -154,7 +154,31 @@ describe("Docker", () => {
     expect(rejection?.message).not.toContain('Unable to find image');
   });
 
-  it("still throws the original error when there is no Unity abort reason to extract", async () => {
+  it.each([
+    [1, "Docker run exited with code 1."],
+    [143, "Docker run exited with code 143 (consistent with SIGTERM)."],
+  ])("reports Docker exit %s without repeating pull status", async (exitCode, message) => {
+    const pullStatus = "Status: Downloaded newer image for unityci/editor:example";
+    System.run = mock(() =>
+      Promise.reject(Object.assign(new Error(pullStatus), { exitCode, stderr: pullStatus })),
+    );
+
+    const error = await Docker.run("game-ci/unity-editor-stub:latest", {
+      hostOS: "linux",
+      hostPlatform: "linux",
+      currentWorkDir: "/home/runner/work/cli/cli",
+      homeDir: "/home/runner",
+      cliDistPath: "/home/runner/work/cli/cli/dist",
+      dockerWorkspacePath: "/github/workspace",
+      engine: "unity",
+    } as any).catch((error: Error) => error);
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain(message);
+    expect((error as Error).message).not.toContain(pullStatus);
+  });
+
+  it("still throws the original error when there is no Docker exit status", async () => {
     System.run = mock(() => Promise.reject(new Error("Command exited with code 1")));
 
     await expect(

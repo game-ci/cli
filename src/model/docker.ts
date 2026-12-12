@@ -239,6 +239,19 @@ class Docker {
         `);
       }
 
+      if (engine === "unity" && typeof error.exitCode === "number") {
+        const inferredSignal = ({ 130: "SIGINT", 137: "SIGKILL", 143: "SIGTERM" } as Record<number, string>)[error.exitCode];
+        const signal = error.signal || inferredSignal;
+        const detail = error.signal ? ` (${error.signal})` : inferredSignal ? ` (consistent with ${inferredSignal})` : "";
+        const status = `Docker run exited with code ${error.exitCode}${detail}.`;
+        if (signal) {
+          throw new Error(
+            `${status} Check the job summary for a cancellation, timeout, or runner shutdown reason. The exit status does not identify what sent the signal.`,
+          );
+        }
+        throw new Error(`${status} Check the Docker and Unity output immediately above for the first error.`);
+      }
+
       throw error;
     }
   }

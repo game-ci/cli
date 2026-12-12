@@ -84,6 +84,7 @@ describe('System.run exit-code-based failure', () => {
       throw new Error('expected System.run to reject');
     } catch (error: any) {
       expect(error.stdout).toContain('the real reason lives here');
+      expect(error.exitCode).toBe(1);
     }
   });
 });
