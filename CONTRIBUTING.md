@@ -21,8 +21,8 @@ Steps to be performed to submit a pull request:
 1. Fork the repository and create your branch from `main`.
 2. Run `bun install` in the repository root.
 3. If you've fixed a bug or added code that should be tested, add tests!
-4. If you changed anything under `dist/`, stage it (`git add dist`), then run `bun run build:assets` and `bun run build`
-   and commit the results. Embedded assets are read from the git index, so unstaged changes are refused.
+4. If you changed anything under `dist/`, run `bun run build:assets` and `bun run build` and commit the results.
+   Embedded assets hold `dist/` as git would commit it, so line endings and exec bits match on every platform.
 5. Run `bun run verify`. It replays every step of the CI Tests job locally, in order, and stops at the first failure.
 6. Fill out the description, link any related issues and submit your pull request.
 
@@ -39,7 +39,7 @@ Changes to platform scripts and other bundled assets can conflict in the generat
 `src/generated/embedded-assets.ts` and `dist/index.js` files. GitHub can identify
 those conflicts, but it cannot regenerate the files from the merged inputs.
 
-During a merge or rebase, resolve and stage the hand maintained files first.
+During a merge or rebase, resolve the hand maintained files first.
 For a conflict in `scripts/validate-platform-scripts.sh`, preserve the checks
 needed by both changes. Then regenerate the two outputs with the Bun version
 declared in `package.json`:

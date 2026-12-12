@@ -127,7 +127,7 @@ jobs:
         run: |
           bun run build
           git diff --quiet -- dist/index.js || {
-            echo "::error::dist/index.js is out of date. Stage any changed dist/ assets (git add dist), run 'node scripts/generate-embedded-assets.mjs', then 'bun run build' with the Bun in package.json's packageManager, and commit both."
+            echo "::error::dist/index.js is out of date. Run 'node scripts/generate-embedded-assets.mjs', then 'bun run build' with the Bun in package.json's packageManager, and commit both."
             exit 1
           }
       # dist/platforms and dist/default-build-script are hand-maintained
