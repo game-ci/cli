@@ -28,6 +28,8 @@ jobs:
     uses: ./.github/workflows/build-cli.yml
     with:
       ref: ${{ github.event.inputs.commit || github.sha }}
+      # A dispatch without a tag builds a binary that is no release.
+      release: ${{ github.event.release.tag_name || github.event.inputs.tag || 'unreleased' }}
 
   checksums:
     name: Generate checksums and upload

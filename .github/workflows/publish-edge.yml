@@ -23,6 +23,7 @@ jobs:
     uses: ./.github/workflows/build-cli.yml
     with:
       ref: ${{ github.sha }}
+      release: edge
 
   # Not serialised: per-commit names never collide, so every commit lands even
   # when pushes overlap.
