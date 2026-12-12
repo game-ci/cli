@@ -264464,15 +264464,18 @@ class GitDetector {
     this.projectPath = projectPath;
   }
   async isGitRepository() {
-    const { status } = await System.run(`git -C '${this.projectPath}' rev-parse`, undefined, { silent: true });
-    return status?.code === 0;
+    try {
+      await System.run(`git -C '${this.projectPath}' rev-parse`, undefined, { silent: true });
+      return true;
+    } catch (error) {
+      log.debug(`Skipping git branch detection for ${this.projectPath}:`, error.message.trim());
+      return false;
+    }
   }
   async getCurrentBranch() {
     let branchName = this.headRef || this.ref?.slice(11);
     if (!branchName) {
-      const { status, output } = await System.run("git branch --show-current", undefined, { cwd: this.projectPath });
-      if (!status?.success)
-        throw new Error('did not expect "git branch --show-current"');
+      const { output } = await System.run("git branch --show-current", undefined, { cwd: this.projectPath });
       branchName = output;
     }
     return branchName;

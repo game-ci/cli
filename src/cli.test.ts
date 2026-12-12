@@ -218,9 +218,9 @@ describe("Cli plugin loading", () => {
 });
 
 describe("Cli env var option mapping", () => {
-  // Mirrors the ProjectSettings + git-init setup the profile tests use -
-  // `activate` needs a real-looking Unity project dir, and vcsDetection
-  // shells out to git and throws if it isn't a repo.
+  // Mirrors the ProjectSettings setup the profile tests use - `activate`
+  // needs a real-looking Unity project dir. It is deliberately not a git
+  // repository: vcsDetection must tolerate that (game-ci/cli#341).
   async function makeProjectDir() {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "game-ci-cli-env-"));
     await fs.mkdir(path.join(tempDir, "ProjectSettings"), { recursive: true });
@@ -229,12 +229,6 @@ describe("Cli env var option mapping", () => {
       "m_EditorVersion: 2022.3.20f1\n",
       "utf8",
     );
-    await new Promise((resolve, reject) => {
-      const child = spawn("git", ["init", tempDir]);
-      child.on("error", reject);
-      child.on("exit", (code) => (code === 0 ? resolve(undefined) : reject(new Error(`git init exited with ${code}`))));
-    });
-
     return tempDir;
   }
 
@@ -362,9 +356,8 @@ describe("Cli env var option mapping", () => {
 });
 
 describe("Cli config profiles", () => {
-  // Mirrors the ProjectSettings + git-init setup used in the env-var
-  // mapping tests above - `activate` needs a real-looking Unity project
-  // dir, and vcsDetection shells out to git and throws if it isn't a repo.
+  // Mirrors the ProjectSettings setup used in the env-var mapping tests
+  // above - `activate` needs a real-looking Unity project dir, outside git.
   async function makeProjectDir() {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "game-ci-cli-profiles-"));
     await fs.mkdir(path.join(tempDir, "ProjectSettings"), { recursive: true });
@@ -373,12 +366,6 @@ describe("Cli config profiles", () => {
       "m_EditorVersion: 2022.3.20f1\n",
       "utf8",
     );
-    await new Promise((resolve, reject) => {
-      const child = spawn("git", ["init", tempDir]);
-      child.on("error", reject);
-      child.on("exit", (code) => (code === 0 ? resolve(undefined) : reject(new Error(`git init exited with ${code}`))));
-    });
-
     return tempDir;
   }
 
