@@ -26,8 +26,8 @@ describe('CiSteps.fromWorkflow', () => {
     expect(result).toEqual({
       ok: true,
       steps: [
-        { name: 'Install dependencies', shell: 'bash', script: 'bun install', env: {} },
-        { name: 'Unit tests', shell: 'bash', script: 'bun run test', env: {} },
+        { name: 'Install dependencies', shell: 'bash', script: 'bun install', env: {}, workingDirectory: '.' },
+        { name: 'Unit tests', shell: 'bash', script: 'bun run test', env: {}, workingDirectory: '.' },
       ],
     });
   });
@@ -71,6 +71,74 @@ describe('CiSteps.fromWorkflow', () => {
     );
 
     expect(result.ok && result.steps[0]?.env).toEqual({ MODE: 'smoke' });
+  });
+
+  it('keeps the working directory of a step, relative to the repository root', () => {
+    const result = CiSteps.fromWorkflow(
+      workflow(`
+      - name: Steam deploy tests
+        run: bun run test
+        working-directory: plugins/steam-deploy
+`),
+      'tests',
+    );
+
+    expect(result.ok && result.steps[0]?.workingDirectory).toBe('plugins/steam-deploy');
+  });
+
+  it('applies the job defaults for shell and working directory, which a step overrides', () => {
+    const result = CiSteps.fromWorkflow(
+      `
+jobs:
+  tests:
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: plugins/unity
+    steps:
+      - name: Default
+        run: ./a.ps1
+      - name: Overridden
+        shell: bash
+        working-directory: .
+        run: ./b.sh
+`,
+      'tests',
+    );
+
+    expect(result.ok && result.steps.map(({ shell, workingDirectory }) => ({ shell, workingDirectory }))).toEqual([
+      { shell: 'pwsh', workingDirectory: 'plugins/unity' },
+      { shell: 'bash', workingDirectory: '.' },
+    ]);
+  });
+
+  it('fails on a working directory outside the repository', () => {
+    const result = CiSteps.fromWorkflow(
+      workflow(`
+      - name: Elsewhere
+        run: ls
+        working-directory: ../other
+`),
+      'tests',
+    );
+
+    expect(result).toEqual({
+      ok: false,
+      error: "Step 'Elsewhere' runs in '../other', outside the repository, which verify does not support.",
+    });
+  });
+
+  it('fails on an expression in a working directory', () => {
+    const result = CiSteps.fromWorkflow(
+      workflow(`
+      - name: Matrix dir
+        run: ls
+        working-directory: \${{ matrix.dir }}
+`),
+      'tests',
+    );
+
+    expect(result).toEqual({ ok: false, error: "Step 'Matrix dir' has a \${{ }} expression in its working directory." });
   });
 
   it('fails on a job the workflow does not have', () => {

@@ -37,7 +37,8 @@ export { Docker } from './model/docker';
 export { ImageTag } from './model/image-tag';
 export { Action } from './model/action';
 export { Platform } from './model/platform';
-export { StringKeyValuePair, DockerParameters } from './model/shared-types';
+export { StringKeyValuePair } from './model/shared-types';
+export type { DockerParameters } from './model/shared-types';
 
 // Engine plugin system
 export type { EnginePlugin } from './model/engine';

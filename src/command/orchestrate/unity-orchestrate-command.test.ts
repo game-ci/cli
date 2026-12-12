@@ -1,6 +1,6 @@
 import { describe, it, expect, mock, afterEach } from 'bun:test';
 import { UnityOrchestrateCommand } from './unity-orchestrate-command.ts';
-import { Orchestrator } from '../../../plugins/orchestrator/src/model/index.ts';
+import { Orchestrator } from '@game-ci/orchestrator/cli-plugin';
 
 const originalOrchestratorRun = Orchestrator.run;
 

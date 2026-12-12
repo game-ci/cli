@@ -37,10 +37,19 @@ There is currently no `packages/` tier. Introduce one when an app and plugin
 need a shared contract or implementation. Keep the package independent of apps
 and plugins.
 
-The CLI registers the orchestrator through its public package export. The
-Unity orchestration command still imports the orchestrator model and build
-parameter adapter by relative path. That is an existing exception to remove
-through a public command or adapter before enforcing this boundary in CI.
+`bun run lint` (the `Code conventions` CI step) enforces these rules with
+`scripts/import-boundaries.ts`:
+
+- A relative import stays inside its own app, plugin or package.
+- An import of a workspace package by name uses a subpath its `exports` map
+  lists; without a subpath map, only the package root is public.
+- Plugins and packages never import an app, and packages never import a
+  plugin.
+- Plugins are self-contained: they never import another plugin. Code two
+  plugins share belongs in a package.
+
+The check reads type-only, dynamic and `require` imports too. Each workspace's
+kind comes from its folder: `apps/`, `plugins/` or `packages/`.
 
 ## Known gap: the contract is duck-typed, not shared
 

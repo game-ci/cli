@@ -2,8 +2,9 @@
  * Runs the Tests job of .github/workflows/tests.yml locally, step by step, so
  * a push meets no check that wasn't run first. The workflow stays the single
  * source of the steps; this only replays them, the way the runner does:
- * bash with -eo pipefail, pwsh stopping on the first error, from the repo
- * root, stopping at the first failing step.
+ * bash with -eo pipefail, pwsh stopping on the first error, in each step's
+ * working directory (the repo root by default), stopping at the first
+ * failing step.
  *
  * Usage: bun run verify
  */
@@ -49,7 +50,11 @@ const runStep = (step: CiStep, index: number, total: number, scriptDir: string):
   console.log(`\n▶ [${index}/${total}] ${step.name}`);
   const started = performance.now();
   const [command, ...args] = argv(file);
-  const result = spawnSync(command, args, { cwd: repoRoot, env: { ...process.env, ...step.env }, stdio: 'inherit' });
+  const result = spawnSync(command, args, {
+    cwd: path.join(repoRoot, step.workingDirectory),
+    env: { ...process.env, ...step.env },
+    stdio: 'inherit',
+  });
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
 
   if (result.error) return `'${step.name}' could not start: ${result.error.message}`;
