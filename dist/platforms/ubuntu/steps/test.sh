@@ -227,17 +227,17 @@ for platform in ${TEST_PLATFORMS//;/ }; do
 
   ${ENGINE_LAUNCH_WRAPPER:-} unity-editor \
     -batchmode \
-    -logFile "$FULL_ARTIFACTS_PATH/$platform.log" \
+    -logFile /dev/stdout \
     -projectPath "$UNITY_PROJECT_PATH" \
     "${runTests[@]}" \
     "${COVERAGE_FLAGS[@]}" \
-    "${customParameters[@]}"
+    "${customParameters[@]}" | tee "$FULL_ARTIFACTS_PATH/$platform.log"
 
-  # Catch exit code
-  TEST_EXIT_CODE=$?
-
-  # Print unity log output
-  cat "$FULL_ARTIFACTS_PATH/$platform.log"
+  TEST_PIPE_STATUS=("${PIPESTATUS[@]}")
+  TEST_EXIT_CODE=${TEST_PIPE_STATUS[0]}
+  if [[ $TEST_EXIT_CODE -eq 0 && ${TEST_PIPE_STATUS[1]} -ne 0 ]]; then
+    TEST_EXIT_CODE=${TEST_PIPE_STATUS[1]}
+  fi
 
   if [[ $TEST_EXIT_CODE -eq 0 && "$platform" == "standalone" ]]; then
     echo ""
@@ -252,14 +252,14 @@ for platform in ${TEST_PLATFORMS//;/ }; do
     xvfb-run -a -e /dev/stdout "$UNITY_PROJECT_PATH/Build/UnityTestRunner-Standalone" \
       -batchmode \
       -nographics \
-      -logFile "$FULL_ARTIFACTS_PATH/$platform-player.log" \
-      -testResults "$FULL_ARTIFACTS_PATH/$platform-results.xml"
+      -logFile /dev/stdout \
+      -testResults "$FULL_ARTIFACTS_PATH/$platform-results.xml" | tee "$FULL_ARTIFACTS_PATH/$platform-player.log"
 
-    # Catch exit code
-    TEST_EXIT_CODE=$?
-
-    # Print player log output
-    cat "$FULL_ARTIFACTS_PATH/$platform-player.log"
+    TEST_PIPE_STATUS=("${PIPESTATUS[@]}")
+    TEST_EXIT_CODE=${TEST_PIPE_STATUS[0]}
+    if [[ $TEST_EXIT_CODE -eq 0 && ${TEST_PIPE_STATUS[1]} -ne 0 ]]; then
+      TEST_EXIT_CODE=${TEST_PIPE_STATUS[1]}
+    fi
   fi
 
   # Unity can exit 0 without having run any tests: an editor that crashes at
