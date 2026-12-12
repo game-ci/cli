@@ -70,8 +70,13 @@ function Split-ArgumentString {
 # is a GUI-subsystem executable, and PowerShell neither waits for one nor
 # records its exit code when it is the last command of its pipeline - which a
 # launch inside this function always is, whatever the caller pipes it into.
-# Piping its output to Out-Host here makes PowerShell block until it exits
-# (cli#318: the test step reported success while the editor was starting).
+# Piping its output to Write-UnityOutput here makes PowerShell block until it
+# exits (cli#318: the test step reported success while the editor was starting).
+#
+# With -LogPath, Unity logs to stdout (-logFile -) instead of a file, so each
+# line shows while Unity runs, and is copied to $LogPath for the artifacts.
+# Unity's own -logFile <path> writes only the file, which a step can print
+# only after Unity exits (cli#299). The Linux steps do the same with tee.
 #
 # ENGINE_LAUNCH_WRAPPER may itself be a multi-word command (e.g.
 # "flock /tmp/unity.lock --"), matching the Linux side's unquoted
@@ -85,17 +90,82 @@ function Invoke-UnityLaunch {
   param(
     [Parameter(Mandatory)]
     [string]$ExePath,
+    [string]$LogPath,
     [Parameter(ValueFromRemainingArguments)]
     [string[]]$Arguments
   )
 
-  if ($Env:ENGINE_LAUNCH_WRAPPER) {
-    $WrapperParts = Split-ArgumentString $Env:ENGINE_LAUNCH_WRAPPER
-    $WrapperExe = $WrapperParts[0]
-    $WrapperArgs = @($WrapperParts | Select-Object -Skip 1)
-    & $WrapperExe @WrapperArgs $ExePath @Arguments | Out-Host
-  } else {
-    & $ExePath @Arguments | Out-Host
+  $Arguments = @($Arguments | Where-Object { $null -ne $_ })
+  if ($LogPath) { $Arguments += @('-logFile', '-') }
+
+  $Log = Open-UnityLog $LogPath
+  try {
+    if ($Env:ENGINE_LAUNCH_WRAPPER) {
+      $WrapperParts = Split-ArgumentString $Env:ENGINE_LAUNCH_WRAPPER
+      $WrapperExe = $WrapperParts[0]
+      $WrapperArgs = @($WrapperParts | Select-Object -Skip 1)
+      & $WrapperExe @WrapperArgs $ExePath @Arguments | Write-UnityOutput -Log $Log
+    } else {
+      & $ExePath @Arguments | Write-UnityOutput -Log $Log
+    }
+  } finally {
+    Close-UnityLog $Log
+  }
+}
+
+# Starts a log file for a Unity process whose log goes to stdout; $null
+# without a path. Close it with Close-UnityLog.
+#
+# Windows PowerShell decodes a native command's output with the console's code
+# page, which would garble Unity's UTF-8 log on the console and in the file,
+# so the console is switched to UTF-8 until the log is closed. A session with
+# no console cannot switch, and keeps its code page.
+function Open-UnityLog {
+  param([string]$LogPath)
+
+  if (-not $LogPath) { return $null }
+
+  $PreviousEncoding = $null
+  try {
+    $PreviousEncoding = [Console]::OutputEncoding
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+  } catch {
+    Write-Host "Unity log keeps the console code page: $($_.Exception.Message)"
+  }
+
+  $Writer = [IO.StreamWriter]::new($LogPath, $false, [Text.UTF8Encoding]::new($false))
+  # Flushed per line, so the artifact holds everything up to a step that is cut short.
+  $Writer.AutoFlush = $true
+  return @{ Writer = $Writer; PreviousEncoding = $PreviousEncoding }
+}
+
+function Close-UnityLog {
+  param($Log)
+
+  if (-not $Log) { return }
+  $Log.Writer.Dispose()
+  if ($Log.PreviousEncoding) {
+    try {
+      [Console]::OutputEncoding = $Log.PreviousEncoding
+    } catch {
+      Write-Host "Console code page not restored after the Unity log: $($_.Exception.Message)"
+    }
+  }
+}
+
+# Shows each line of a Unity process's output as it arrives, then copies it to
+# the log from Open-UnityLog when there is one.
+function Write-UnityOutput {
+  param(
+    [Parameter(ValueFromPipeline)]
+    [AllowEmptyString()]
+    [string]$Line,
+    $Log
+  )
+
+  process {
+    Write-Host $Line
+    if ($Log) { $Log.Writer.WriteLine($Line) }
   }
 }
 

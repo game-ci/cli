@@ -143,7 +143,7 @@ try {
   $LogPath = Join-Path $BuildPathFull 'build.log'
 
   Invoke-UnityLaunch -ExePath $UnityExePath @QuitArgs -batchmode -nographics `
-    -logFile $LogPath `
+    -LogPath $LogPath `
     -customBuildName $Env:BUILD_NAME `
     -projectPath $Env:UNITY_PROJECT_PATH `
     @BuildTargetArgs `
@@ -161,10 +161,9 @@ try {
     -androidTargetSdkVersion $Env:ANDROID_TARGET_SDK_VERSION `
     -androidExportType $Env:ANDROID_EXPORT_TYPE `
     -androidSymbolType $Env:ANDROID_SYMBOL_TYPE `
-    @CustomParametersArray | Out-Host
+    @CustomParametersArray
 
   $global:BUILD_EXIT_CODE = $LASTEXITCODE
-  if (Test-Path $LogPath) { Get-Content $LogPath | Out-Host }
 } catch {
   Write-Host "Unity Editor could not be run: $($_.Exception.Message)"
   $global:BUILD_EXIT_CODE = 1

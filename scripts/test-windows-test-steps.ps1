@@ -44,7 +44,8 @@ function CheckContains {
 
 $work = Join-Path ([IO.Path]::GetTempPath()) "windows-test-steps-$PID"
 
-# A stand-in for Unity.exe: exits with $STUB_EXIT_CODE, and writes the file
+# A stand-in for Unity.exe: exits with $STUB_EXIT_CODE, writes its log where
+# -logFile points (stdout for '-'), with $STUB_LOG_LINE appended, and writes the file
 # passed as -testResults when $STUB_WRITES_RESULTS is true, or names that file's
 # platform. Given -builtTestRunnerPath, it builds that "player" as a copy of
 # itself.
@@ -54,6 +55,10 @@ $stubExe = Join-Path $unityRoot 'Editor/Unity.exe'
 Set-Content -Path $stubExe -Value @'
 #!/usr/bin/env bash
 while [ $# -gt 0 ]; do
+  if [ "$1" = "-logFile" ]; then
+    line="Unity log from ${0##*/}${STUB_LOG_LINE:+: $STUB_LOG_LINE}"
+    if [ "$2" = "-" ]; then echo "$line"; else echo "$line" >> "$2"; fi
+  fi
   if [ "$1" = "-testResults" ] && { [ "$STUB_WRITES_RESULTS" = "true" ] || [[ "$2" == *"/$STUB_WRITES_RESULTS-results.xml" ]]; }; then
     echo '<test-run result="Passed" />' > "$2"
   fi
@@ -75,7 +80,7 @@ $caseNumber = 0
 # Dot-sources the step the way entrypoint.ps1 does, in a child scope so its
 # variables don't leak into the next case. Returns the step's exit code and output.
 function Invoke-TestStep {
-  param([string]$Platforms, [int]$ExitCode, [string]$WritesResults)
+  param([string]$Platforms, [int]$ExitCode, [string]$WritesResults, [string]$LogLine = '')
 
   $script:caseNumber++
   $workspace = Join-Path $work "workspace-$script:caseNumber"
@@ -91,10 +96,23 @@ function Invoke-TestStep {
   $Env:TEST_PLATFORMS = $Platforms
   $Env:STUB_EXIT_CODE = "$ExitCode"
   $Env:STUB_WRITES_RESULTS = $WritesResults
+  $Env:STUB_LOG_LINE = $LogLine
   $global:TEST_RUNNER_EXIT_CODE = $null
 
   $output = & { . $step *>&1 | Out-String -Stream } | Out-String
   return @{ ExitCode = $global:TEST_RUNNER_EXIT_CODE; Output = $output }
+}
+
+function Get-Artifact {
+  param([string]$Name)
+  $path = Join-Path (Join-Path $work "workspace-$script:caseNumber") "artifacts/$Name"
+  if (Test-Path $path) { return Get-Content -Raw $path }
+  return ''
+}
+
+function Get-MatchCount {
+  param([string]$Output, [string]$Needle)
+  return @(($Output -split "`n") | Where-Object { $_ -like "*$Needle*" }).Count
 }
 
 function Get-ErrorLine {
@@ -106,6 +124,8 @@ Write-Host '== test.ps1 grading =='
 
 $result = Invoke-TestStep -Platforms 'editmode' -ExitCode 0 -WritesResults 'true'
 Check 'a run with results passes' $result.ExitCode 0
+Check 'editor output appears once on the console' (Get-MatchCount $result.Output 'Unity log from Unity.exe') 1
+CheckContains 'editor output is kept as an artifact' (Get-Artifact 'editmode.log') 'Unity log from Unity.exe'
 
 $result = Invoke-TestStep -Platforms 'editmode' -ExitCode 2 -WritesResults 'true'
 Check 'failing tests keep exit code 2' $result.ExitCode 2
@@ -116,11 +136,24 @@ $errorLine = Get-ErrorLine $result.Output
 CheckContains 'reports it as an error annotation' $errorLine 'wrote no test results'
 CheckContains 'the error names the missing results file' $errorLine 'editmode-results.xml'
 
+# The retry reads the log that Invoke-UnityLaunch -LogPath writes.
+$Env:UNITY_LICENSE_RETRY_MAX_ATTEMPTS = '2'
+$Env:UNITY_LICENSE_RETRY_DELAY_SECONDS = '0'
+$result = Invoke-TestStep -Platforms 'editmode' -ExitCode 1 -WritesResults 'false' -LogLine 'License is not active'
+Check 'a transient licensing error is retried' (Get-MatchCount $result.Output 'known-transient Unity licensing error (attempt 1 of 2)') 1
+Check 'each attempt shows its own log' (Get-MatchCount $result.Output 'Unity log from Unity.exe: License is not active') 2
+Check 'the retried run still fails' $result.ExitCode 1
+$result = Invoke-TestStep -Platforms 'editmode' -ExitCode 1 -WritesResults 'false' -LogLine 'Compilation failed'
+Check 'any other failure is not retried' (Get-MatchCount $result.Output 'known-transient') 0
+Remove-Item Env:UNITY_LICENSE_RETRY_MAX_ATTEMPTS, Env:UNITY_LICENSE_RETRY_DELAY_SECONDS
+
 $result = Invoke-TestStep -Platforms 'editmode;playmode' -ExitCode 0 -WritesResults 'editmode'
 Check 'a later platform without results still fails the run' $result.ExitCode 1
 
 $result = Invoke-TestStep -Platforms 'standalone' -ExitCode 0 -WritesResults 'true'
 Check 'a standalone run with player results passes' $result.ExitCode 0
+Check 'player output appears once on the console' (Get-MatchCount $result.Output 'Unity log from UnityTestRunner-Standalone.exe') 1
+CheckContains 'player output is kept as an artifact' (Get-Artifact 'standalone-player.log') 'Unity log from UnityTestRunner-Standalone.exe'
 
 $result = Invoke-TestStep -Platforms 'standalone' -ExitCode 0 -WritesResults 'false'
 Check 'a standalone player without results fails' $result.ExitCode 1

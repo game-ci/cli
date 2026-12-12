@@ -223,10 +223,9 @@ foreach ($Platform in $Platforms) {
   $TransientPattern = 'TimeoutPolicy did not complete|Access token is unavailable|entitlement groups and 0 free entitlements|License activation has failed|No valid Unity Editor license found|License is not active'
 
   for ($Attempt = 1; $Attempt -le $MaxAttempts; $Attempt++) {
-    Invoke-UnityLaunch -ExePath $UnityExePath -batchmode -logFile $LogPath -projectPath $Env:UNITY_PROJECT_PATH @RunTestsArgs @CoverageFlags @CustomParametersArray | Out-Host
+    Invoke-UnityLaunch -ExePath $UnityExePath -LogPath $LogPath -batchmode -projectPath $Env:UNITY_PROJECT_PATH @RunTestsArgs @CoverageFlags @CustomParametersArray
     $TestExitCode = $LASTEXITCODE
     $LogContent = if (Test-Path $LogPath) { Get-Content $LogPath -Raw } else { '' }
-    if ($LogContent) { Get-Content $LogPath | Out-Host }
 
     if ($TestExitCode -eq 0 -or $TestExitCode -eq 2) { break }
 
@@ -252,10 +251,14 @@ foreach ($Platform in $Platforms) {
     $PlayerLogPath = Join-Path $FullArtifactsPath "$Platform-player.log"
     $PlayerResultsPath = Join-Path $FullArtifactsPath "$Platform-results.xml"
 
-    & $BuiltTestRunnerPath -batchmode -nographics -logFile $PlayerLogPath -testResults $PlayerResultsPath | Out-Host
-    $TestExitCode = $LASTEXITCODE
-
-    if (Test-Path $PlayerLogPath) { Get-Content $PlayerLogPath | Out-Host }
+    # Logs to stdout and $PlayerLogPath, as Invoke-UnityLaunch -LogPath does for the Editor.
+    $PlayerLog = Open-UnityLog $PlayerLogPath
+    try {
+      & $BuiltTestRunnerPath -batchmode -nographics -logFile - -testResults $PlayerResultsPath | Write-UnityOutput -Log $PlayerLog
+      $TestExitCode = $LASTEXITCODE
+    } finally {
+      Close-UnityLog $PlayerLog
+    }
   }
 
   # Unity can exit 0 without having run any tests: an editor that crashes at
