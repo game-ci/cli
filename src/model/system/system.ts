@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { constants } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
 import { SecretRedaction, createStreamRedactor } from '../secret-redaction.ts';
 
@@ -100,12 +101,12 @@ class System {
         }
       });
 
-      proc.on('close', (code: number | null) => {
+      proc.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
         if (!options.silent) {
           liveOut.end();
           liveErr.end();
         }
-        const exitCode = code ?? 1;
+        const exitCode = code ?? (signal ? 128 + constants.signals[signal] : 1);
         runResult.status = { success: exitCode === 0, code: exitCode };
 
         if (exitCode !== 0) {
@@ -126,7 +127,7 @@ class System {
           // Docker.run scanning for Unity's own abort reason, which lives in
           // stdout even though errorMessage here is stderr-only - can inspect
           // the raw streams without re-parsing a combined string.
-          reject(Object.assign(new Error(errorMessage), { stdout: runResult.output, stderr: runResult.error }));
+          reject(Object.assign(new Error(errorMessage), { exitCode, signal, stdout: runResult.output, stderr: runResult.error }));
           return;
         }
 
