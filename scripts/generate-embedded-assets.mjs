@@ -22,6 +22,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { gzipSync } from 'node:zlib';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -53,13 +54,6 @@ function walk(dir, base = '') {
   return entries;
 }
 
-/**
- * Executable bits come from git, not the filesystem. Windows checkouts do not
- * carry a POSIX exec bit at all, so generating on Windows would silently mark
- * every file non-executable while generating on Linux might not - producing a
- * different payload per build host. git's index mode is the same everywhere
- * and is what the release archive already reflects.
- */
 // dist/index.js is the CLI bundle itself, built from src/, which imports this
 // module: embedding it would make every build embed the previous one. The
 // compiled binary runs as itself instead (GAME_CI_CLI_COMMAND in src/cli.ts).
@@ -69,68 +63,64 @@ const NEWLINE = String.fromCharCode(10);
 const TAB = String.fromCharCode(9);
 const DIST_PREFIX = new RegExp('^dist/');
 
+const git = (args, options = {}) =>
+  execFileSync('git', args, {
+    cwd: repoRoot,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    maxBuffer: 64 * 1024 * 1024,
+    ...options,
+  });
+
 /**
- * Paths under dist/ whose working-tree state differs from the git index:
- * modified, deleted or untracked. Null outside a git checkout.
+ * Lists dist/ as git would commit it from the working tree right now - every
+ * change, addition and deletion included - without touching the real index.
+ *
+ * dist/ is staged into a throwaway copy of the index rather than read from
+ * the working tree, so git applies what it applies on commit: line-ending
+ * conversion (.gitattributes, core.autocrlf), its exec bits and .gitignore.
+ * Null outside a git checkout.
  */
-function changesOutsideTheIndex() {
-  const git = (args) =>
-    execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+function stageIntoTemporaryIndex() {
+  let realIndex;
   try {
-    const changed = git(['diff', '--name-only', '--', 'dist']);
-    const untracked = git(['ls-files', '--others', '--exclude-standard', '--', 'dist']);
-    return `${changed}${untracked}`
-      .split(NEWLINE)
-      .filter((file) => file && !NOT_EMBEDDED.has(file.replace(DIST_PREFIX, '')));
+    realIndex = path.resolve(repoRoot, git(['rev-parse', '--git-path', 'index'], { encoding: 'utf8' }).trim());
   } catch {
     return null;
+  }
+
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'embedded-assets-index-'));
+  const env = { ...process.env, GIT_INDEX_FILE: path.join(scratch, 'index') };
+  try {
+    // Keeps the index's own mtime: git rehashes entries modified in the same
+    // second as the index was written ("racy git"). A copy stamped now would
+    // make git trust their cached stat data and miss a same-size edit.
+    if (fs.existsSync(realIndex)) fs.cpSync(realIndex, env.GIT_INDEX_FILE, { preserveTimestamps: true });
+    git(['add', '--all', '--', 'dist'], { env });
+    return git(['ls-files', '--stage', '--', 'dist'], { env, encoding: 'utf8' });
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
   }
 }
 
 /**
- * Reads dist/ out of git rather than the working tree.
+ * Reads dist/ the way git would commit it, rather than straight off disk.
  *
  * Both the contents and the executable bits have to come from git, or the
  * payload depends on which machine built it:
  *
  *   - Line endings. A Windows checkout with core.autocrlf gets CRLF, so
- *     embedding the working tree there produces shell scripts starting
- *     "#!/usr/bin/env bash
-" - a broken interpreter line inside the Linux
- *     container, which would fail every Unity build. Releases are built on
- *     Linux (LF), so git's blob is also exactly what the release archive
- *     ships.
- *   - Executable bits. Windows checkouts carry no POSIX exec bit at all.
+ *     embedding the working tree there produces shell scripts whose
+ *     interpreter line ends in a carriage return - broken inside the Linux
+ *     container, which would fail every Unity build.
+ *   - Executable bits. Windows checkouts carry no POSIX exec bit at all;
+ *     git's mode is the same everywhere.
  *
  * Falls back to the working tree outside a git checkout (e.g. building from
  * a source tarball), which is at least correct on POSIX.
- *
- * Refuses while dist/ has changes git doesn't hold yet: embedding the index
- * would silently leave them out, and CI would only catch it after a push.
  */
 function readFromGit() {
-  const unstaged = changesOutsideTheIndex();
-  if (unstaged === null) return null;
-  if (unstaged.length > 0) {
-    console.error(
-      `dist/ has changes that are not staged, and assets are embedded from the git index:\n` +
-        unstaged.map((file) => `  ${file}\n`).join('') +
-        `Stage them first (git add dist), then run this again.`,
-    );
-    process.exit(1);
-  }
-
-  let listing;
-  try {
-    listing = execFileSync('git', ['ls-files', '-s', '--', 'dist'], {
-      cwd: repoRoot,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      maxBuffer: 64 * 1024 * 1024,
-    });
-  } catch {
-    return null;
-  }
+  const listing = stageIntoTemporaryIndex();
+  if (listing === null) return null;
 
   const entries = [];
   for (const line of listing.split(NEWLINE)) {
