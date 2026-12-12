@@ -4,8 +4,7 @@ import { CommandBase } from '../command-base.ts';
 import { RemoteOptions } from '../../command-options/remote-options.ts';
 import { ProjectOptions } from '../../command-options/project-options.ts';
 import { OrchestrateBuildOptions } from '../../command-options/orchestrate-build-options.ts';
-import { Orchestrator, ImageTag } from '../../../plugins/orchestrator/src/model/index.ts';
-import { createBuildParametersFromCliOptions } from '../../../plugins/orchestrator/src/cli-plugin/index.ts';
+import { Orchestrator, ImageTag, createBuildParametersFromCliOptions } from '@game-ci/orchestrator/cli-plugin';
 
 /**
  * Provider-backed orchestration command.

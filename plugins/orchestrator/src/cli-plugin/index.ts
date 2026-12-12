@@ -90,3 +90,5 @@ export { orchestratorPlugin };
 export { createBuildParametersFromCliOptions } from './build-parameters-adapter';
 export { configureOrchestratorOptions } from './orchestrator-options-plugin';
 export { createProviderAdapter } from './provider-adapter';
+export { default as Orchestrator } from '../model/orchestrator/orchestrator';
+export { ImageTag } from '../model/image-tag';
