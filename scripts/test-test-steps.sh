@@ -33,6 +33,10 @@ check_contains() {
 mkdir -p "$WORK/bin"
 cat > "$WORK/bin/unity-editor" <<'EOF'
 #!/usr/bin/env bash
+if [[ -n "$STUB_CHILD_MARKER" ]]; then
+  touch "$STUB_CHILD_MARKER.started"
+  (sleep 5; touch "$STUB_CHILD_MARKER") &
+fi
 while [ $# -gt 0 ]; do
   if [ "$1" = "-logFile" ]; then
     echo "Unity log from ${0##*/}" >> "$2"
@@ -58,6 +62,9 @@ run_step() {
   local workspace
   workspace="$(mktemp -d "$WORK/workspace.XXXX")"
   mkdir -p "$workspace/project"
+  if [[ "${4:-}" != "missing-assets" ]]; then
+    mkdir -p "$workspace/project/Assets"
+  fi
   (
     # The step runs without strict mode in runsteps.sh too.
     set +euo pipefail
@@ -87,6 +94,15 @@ check_contains 'editor output is kept as an artifact' "$(cat "$editor_log")" 'Un
 
 output="$(run_step editmode 2 true)"
 check_equal 'failing tests keep exit code 2' "$(exit_code_of "$output")" 2
+
+output="$(STUB_CHILD_MARKER="$WORK/child-finished" run_step editmode 0 true)"
+check_equal 'an editor with an outliving child still passes' "$(exit_code_of "$output")" 0
+check_equal 'the editor launched its background child' "$(test -e "$WORK/child-finished.started"; echo $?)" 0
+check_equal 'test completion does not wait for the child' "$(test ! -e "$WORK/child-finished"; echo $?)" 0
+
+output="$(run_step editmode 0 true missing-assets)"
+check_equal 'a checkout without Assets fails clearly' "$(exit_code_of "$output")" 1
+check_contains 'the error points to the missing Assets directory' "$output" 'missing its Assets directory'
 
 output="$(run_step editmode 0 false)"
 check_equal 'exit code 0 without a results file fails' "$(exit_code_of "$output")" 1
