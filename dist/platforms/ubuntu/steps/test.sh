@@ -7,6 +7,12 @@
 UNITY_PROJECT_PATH="$GITHUB_WORKSPACE/$PROJECT_PATH"
 echo "Using project path \"$UNITY_PROJECT_PATH\"."
 
+if [[ "$PACKAGE_MODE" != "true" && ! -d "$UNITY_PROJECT_PATH/Assets" ]]; then
+  echo "::error::The Unity project is missing its Assets directory. Check projectPath. If Assets is empty, commit a placeholder such as Assets/.gitkeep so it exists after checkout."
+  TEST_RUNNER_EXIT_CODE=1
+  return 1
+fi
+
 #
 # Set and display the artifacts path
 #
@@ -181,6 +187,25 @@ else
   echo "Code coverage disabled (coverageEnabled=false)."
 fi
 
+run_unity_with_log() {
+  local logfile="$1"
+  shift
+  : > "$logfile" || return 1
+
+  # A Unity descendant can inherit stdout and outlive the editor. Write to a
+  # regular file, then stop following it when the launched process exits.
+  "$@" >> "$logfile" 2>&1 &
+  local unity_pid=$!
+  local tail_status=0
+  local unity_status=0
+  tail -n +1 --pid="$unity_pid" --sleep-interval=0.2 -f -- "$logfile" || tail_status=$?
+  wait "$unity_pid" || unity_status=$?
+  if [[ $unity_status -ne 0 ]]; then
+    return "$unity_status"
+  fi
+  return "$tail_status"
+}
+
 #
 # Testing for each platform
 #
@@ -225,19 +250,14 @@ for platform in ${TEST_PLATFORMS//;/ }; do
   xargs -r true <<< "$CUSTOM_PARAMETERS" || { echo "Invalid customParameters (unbalanced quote?): $CUSTOM_PARAMETERS" >&2; exit 1; }
   mapfile -t customParameters < <(xargs -r printf '%s\n' <<< "$CUSTOM_PARAMETERS")
 
-  ${ENGINE_LAUNCH_WRAPPER:-} unity-editor \
+  TEST_EXIT_CODE=0
+  run_unity_with_log "$FULL_ARTIFACTS_PATH/$platform.log" ${ENGINE_LAUNCH_WRAPPER:-} unity-editor \
     -batchmode \
     -logFile /dev/stdout \
     -projectPath "$UNITY_PROJECT_PATH" \
     "${runTests[@]}" \
     "${COVERAGE_FLAGS[@]}" \
-    "${customParameters[@]}" | tee "$FULL_ARTIFACTS_PATH/$platform.log"
-
-  TEST_PIPE_STATUS=("${PIPESTATUS[@]}")
-  TEST_EXIT_CODE=${TEST_PIPE_STATUS[0]}
-  if [[ $TEST_EXIT_CODE -eq 0 && ${TEST_PIPE_STATUS[1]} -ne 0 ]]; then
-    TEST_EXIT_CODE=${TEST_PIPE_STATUS[1]}
-  fi
+    "${customParameters[@]}" || TEST_EXIT_CODE=$?
 
   if [[ $TEST_EXIT_CODE -eq 0 && "$platform" == "standalone" ]]; then
     echo ""
@@ -249,17 +269,12 @@ for platform in ${TEST_PLATFORMS//;/ }; do
     # Code Coverage currently only supports code ran in the Editor and not in Standalone/Player.
     # https://docs.unity3d.com/Packages/com.unity.testtools.codecoverage@1.2/manual/TechnicalDetails.html#how-it-works
 
-    xvfb-run -a -e /dev/stdout "$UNITY_PROJECT_PATH/Build/UnityTestRunner-Standalone" \
+    run_unity_with_log "$FULL_ARTIFACTS_PATH/$platform-player.log" \
+      xvfb-run -a -e /dev/stdout "$UNITY_PROJECT_PATH/Build/UnityTestRunner-Standalone" \
       -batchmode \
       -nographics \
       -logFile /dev/stdout \
-      -testResults "$FULL_ARTIFACTS_PATH/$platform-results.xml" | tee "$FULL_ARTIFACTS_PATH/$platform-player.log"
-
-    TEST_PIPE_STATUS=("${PIPESTATUS[@]}")
-    TEST_EXIT_CODE=${TEST_PIPE_STATUS[0]}
-    if [[ $TEST_EXIT_CODE -eq 0 && ${TEST_PIPE_STATUS[1]} -ne 0 ]]; then
-      TEST_EXIT_CODE=${TEST_PIPE_STATUS[1]}
-    fi
+      -testResults "$FULL_ARTIFACTS_PATH/$platform-results.xml" || TEST_EXIT_CODE=$?
   fi
 
   # Unity can exit 0 without having run any tests: an editor that crashes at
