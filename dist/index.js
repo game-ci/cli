@@ -14761,6 +14761,15 @@ class UnityBatchmodeFailure {
     return match?.[1]?.trim() || undefined;
   }
   static describe(stdout, originalMessage) {
+    const corruptArtifact = stdout?.match(/^\s*Fatal Error! The file '(VirtualArtifacts\/Primary\/[a-f\d]+)' is corrupted!/im);
+    if (corruptArtifact) {
+      return [
+        `Unity reported a corrupt build artifact: ${corruptArtifact[1]}.`,
+        "Run once with a fresh project Library and skip any Library cache restore. Keep the other build settings the same.",
+        "If the error repeats with a fresh Library, share the first Unity fatal error line. The log does not say whether this artifact came from a cache or was generated during this build."
+      ].join(`
+`);
+    }
     const reason = UnityBatchmodeFailure.extractReason(stdout);
     if (!reason)
       return;
@@ -14857,6 +14866,27 @@ var init_environment = __esm(() => {
       ];
     }
   };
+});
+
+// src/model/linux-runner-resources.ts
+import { readFileSync as readFileSync4, statfsSync } from "node:fs";
+function logLinuxRunnerResources(workspace, elapsedSeconds) {
+  const resources = [];
+  try {
+    const available = readFileSync4("/proc/meminfo", "utf8").match(/^MemAvailable:\s+(\d+) kB$/m)?.[1];
+    if (available)
+      resources.push(`host memory available ${(Number(available) * 1024 / gib).toFixed(1)} GiB`);
+  } catch {}
+  try {
+    const disk = statfsSync(workspace);
+    resources.push(`workspace disk available ${(disk.bavail * disk.bsize / gib).toFixed(1)} GiB`);
+  } catch {}
+  if (resources.length)
+    log.info(`[Runner resources, ${elapsedSeconds}s] ${resources.join(", ")}`);
+}
+var gib;
+var init_linux_runner_resources = __esm(() => {
+  gib = 1024 ** 3;
 });
 
 // src/model/unity/runner/resolve-editor-image.ts
@@ -14960,8 +14990,18 @@ class Docker {
     try {
       if (log.isVeryVerbose)
         log.debug(`docker command: ${SecretRedaction.redact(command)}`);
-      const dockerRun = await System.run(command, undefined, {
-        env: ImageEnvironmentFactory.getInheritedEnvVars(options, engineEnvVars(options))
+      const env = ImageEnvironmentFactory.getInheritedEnvVars(options, engineEnvVars(options));
+      const shouldLogResources = engine === "unity" && process.platform === "linux" && process.env.RUNNER_DEBUG === "1";
+      const started = Date.now();
+      const sample = () => logLinuxRunnerResources(String(options.currentWorkDir || process.cwd()), Math.floor((Date.now() - started) / 1000));
+      let resourceTimer;
+      if (shouldLogResources) {
+        sample();
+        resourceTimer = setInterval(sample, 60000);
+      }
+      const dockerRun = await System.run(command, undefined, { env }).finally(() => {
+        if (resourceTimer)
+          clearInterval(resourceTimer);
       });
       switch (engine) {
         case "unity":
@@ -15132,6 +15172,7 @@ var init_docker = __esm(() => {
   init_unity_batchmode_failure();
   init_environment();
   init_secret_redaction();
+  init_linux_runner_resources();
 });
 
 // src/model/unity/target-platform/unity-target-platform.ts
@@ -268380,7 +268421,7 @@ var unrealPlugin = {
 
 // src/plugin/builtin/roblox-plugin.ts
 import { spawnSync as spawnSync4 } from "node:child_process";
-import { existsSync as existsSync7, mkdirSync as mkdirSync4, readFileSync as readFileSync9, statSync as statSync5, writeFileSync as writeFileSync4 } from "node:fs";
+import { existsSync as existsSync7, mkdirSync as mkdirSync4, readFileSync as readFileSync10, statSync as statSync5, writeFileSync as writeFileSync4 } from "node:fs";
 import { dirname as dirname5, resolve as resolve6 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 function run(tool, args, cwd) {
@@ -268458,7 +268499,7 @@ class RobloxCommand extends CommandBase {
       const artifact = String(options.buildPath || "");
       if (!/\.rbxlx?$/i.test(artifact))
         throw new Error("Supply a .rbxl or .rbxlx place artifact.");
-      const result = await cloud(`universes/v1/${target}/versions?versionType=Published`, readFileSync9(artifact), artifact.toLowerCase().endsWith(".rbxlx") ? "application/xml" : "application/octet-stream");
+      const result = await cloud(`universes/v1/${target}/versions?versionType=Published`, readFileSync10(artifact), artifact.toLowerCase().endsWith(".rbxlx") ? "application/xml" : "application/octet-stream");
       if (options.publishResult) {
         const output = resolve6(String(options.publishResult));
         mkdirSync4(dirname5(output), { recursive: true });
@@ -268468,7 +268509,7 @@ class RobloxCommand extends CommandBase {
       return true;
     }
     const version = options.placeVersion ? `/versions/${id(options.placeVersion, "place-version")}` : "";
-    const script = readFileSync9(resolve6(String(options.scriptFile)), "utf8");
+    const script = readFileSync10(resolve6(String(options.scriptFile)), "utf8");
     let task = await cloud(`cloud/v2/${target}${version}/luau-execution-session-tasks`, JSON.stringify({ script }));
     const taskPath = task.path;
     if (typeof taskPath !== "string" || !taskPath.startsWith(`${target}/`) || !/^universes\/\d+\/places\/\d+\/versions\/\d+\/luau-execution-sessions\/[\w-]+\/tasks\/[\w-]+$/.test(taskPath)) {
@@ -268511,7 +268552,7 @@ var robloxPlugin = {
       if (!existsSync7(config))
         return null;
       try {
-        const project = JSON.parse(readFileSync9(config, "utf8"));
+        const project = JSON.parse(readFileSync10(config, "utf8"));
         return typeof project.name === "string" && project.tree && typeof project.tree === "object" ? { engine: "roblox", engineVersion: "" } : null;
       } catch {
         return null;
