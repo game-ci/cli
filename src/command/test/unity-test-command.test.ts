@@ -1,15 +1,24 @@
-import { describe, it, expect, mock, afterEach } from 'bun:test';
+import { describe, it, expect, mock, afterEach, beforeEach } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { UnityTestCommand } from './unity-test-command.ts';
 import { UnityCliAdapter } from '../../model/unity-cli-adapter.ts';
 import { Docker } from '../../model/index.ts';
 import { HostRunner } from '../../model/host-runner.ts';
 import { PlatformSetup } from '../../logic/unity/platform-setup/index.ts';
+import { UnityProject } from '../../model/unity/project/unity-project.ts';
 
 const originalIsAvailable = UnityCliAdapter.isAvailable;
 const originalTest = UnityCliAdapter.test;
 const originalDockerRun = Docker.run;
 const originalHostRunnerRun = HostRunner.run;
 const originalPlatformSetup = PlatformSetup.setup;
+const originalAssertAssetsDirectory = UnityProject.assertAssetsDirectory;
+
+beforeEach(() => {
+  UnityProject.assertAssetsDirectory = mock(() => {});
+});
 
 afterEach(() => {
   // All statics — restore them so other test files that exercise the real
@@ -19,6 +28,7 @@ afterEach(() => {
   Docker.run = originalDockerRun;
   HostRunner.run = originalHostRunnerRun;
   PlatformSetup.setup = originalPlatformSetup;
+  UnityProject.assertAssetsDirectory = originalAssertAssetsDirectory;
 });
 
 describe('UnityTestCommand', () => {
@@ -138,5 +148,27 @@ describe('UnityTestCommand', () => {
     // windows-il2cpp module (see RunnerImageTag) - never the Linux one.
     expect(image).toContain('windows-il2cpp');
     expect(options.runTests).toBe(true);
+  });
+
+  it('fails before Docker when the project has no Assets directory', async () => {
+    UnityProject.assertAssetsDirectory = originalAssertAssetsDirectory;
+    const projectPath = mkdtempSync(join(tmpdir(), 'game-ci-test-missing-assets-'));
+    const dockerRunMock = mock(() => Promise.resolve());
+    Docker.run = dockerRunMock;
+    try {
+      const command = new UnityTestCommand('test');
+
+      await expect(
+        command.execute({
+          docker: true,
+          hostPlatform: 'linux',
+          engineVersion: '2022.3.20f1',
+          projectPath,
+        } as any),
+      ).rejects.toThrow(/No Assets directory found/);
+      expect(dockerRunMock).not.toHaveBeenCalled();
+    } finally {
+      rmSync(projectPath, { recursive: true, force: true });
+    }
   });
 });
