@@ -45,6 +45,17 @@ class UnityBatchmodeFailure {
    * has already scrolled past only buries it.
    */
   static describe(stdout: string | undefined, originalMessage?: string): string | undefined {
+    const corruptArtifact = stdout?.match(
+      /^\s*Fatal Error! The file '(VirtualArtifacts\/Primary\/[a-f\d]+)' is corrupted!/im,
+    );
+    if (corruptArtifact) {
+      return [
+        `Unity reported a corrupt build artifact: ${corruptArtifact[1]}.`,
+        'Run once with a fresh project Library and skip any Library cache restore. Keep the other build settings the same.',
+        'If the error repeats with a fresh Library, share the first Unity fatal error line. The log does not say whether this artifact came from a cache or was generated during this build.',
+      ].join('\n');
+    }
+
     const reason = UnityBatchmodeFailure.extractReason(stdout);
     if (!reason) return undefined;
 

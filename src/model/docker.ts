@@ -6,6 +6,7 @@ import { UnityBuildValidation } from "./unity/build-validation/unity-build-valid
 import { UnityBatchmodeFailure } from "./unity/unity-batchmode-failure.ts";
 import { UnityEnvironment } from "../logic/unity/environment.ts";
 import { SecretRedaction } from "./secret-redaction.ts";
+import { logLinuxRunnerResources } from "./linux-runner-resources.ts";
 import { resolveOfficialUnityEditorImage } from "./unity/runner/resolve-editor-image.ts";
 
 /** UNITY_LICENSE/ANDROID_* etc. only make sense inside a Unity container. */
@@ -156,8 +157,19 @@ class Docker {
       // already-shown), and a non-silent run keeps `errorMessage` to stderr
       // only rather than folding stdout into it. Passing silent: true here
       // would silently lose docker's stderr from both the log and the message.
-      const dockerRun = await System.run(command, undefined, {
-        env: ImageEnvironmentFactory.getInheritedEnvVars(options, engineEnvVars(options)),
+      const env = ImageEnvironmentFactory.getInheritedEnvVars(options, engineEnvVars(options));
+      const shouldLogResources =
+        engine === "unity" && process.platform === "linux" && process.env.RUNNER_DEBUG === "1";
+      const started = Date.now();
+      const sample = () =>
+        logLinuxRunnerResources(String(options.currentWorkDir || process.cwd()), Math.floor((Date.now() - started) / 1000));
+      let resourceTimer: ReturnType<typeof setInterval> | undefined;
+      if (shouldLogResources) {
+        sample();
+        resourceTimer = setInterval(sample, 60_000);
+      }
+      const dockerRun = await System.run(command, undefined, { env }).finally(() => {
+        if (resourceTimer) clearInterval(resourceTimer);
       });
 
       // Real bug (game-ci/unity-activate#111): validateBuild() requires a

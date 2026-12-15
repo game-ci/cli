@@ -45,6 +45,19 @@ describe('UnityBatchmodeFailure', () => {
   });
 
   describe('describe', () => {
+    it('surfaces a fatal Unity artifact read before the crash cleanup output', () => {
+      const stdout = [
+        "  Fatal Error! The file 'VirtualArtifacts/Primary/dd5e8e70ae0130244ad5ab7741201cd6' is corrupted! Remove it and launch unity again!",
+        '  [Position out of bounds!]',
+        '  Caught fatal signal - signo:6',
+        '  Build failed, with exit code 134',
+      ].join('\r\n');
+      const message = UnityBatchmodeFailure.describe(stdout);
+      expect(message).toContain('Unity reported a corrupt build artifact');
+      expect(message).toContain('skip any Library cache restore');
+      expect(message).toContain('does not say whether this artifact came from a cache');
+    });
+
     it('returns a clear message including the extracted reason and the original error', () => {
       const described = UnityBatchmodeFailure.describe(realWorldStdout, 'Command exited with code 1');
 
