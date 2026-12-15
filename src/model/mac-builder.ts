@@ -30,7 +30,7 @@ class MacBuilder {
   }
 
   public static async run(options: Options, silent = false) {
-    const { cliDistPath, engine, activateOnly, returnLicenseOnly } = options;
+    const { cliDistPath, engine, activateOnly, returnLicenseOnly, buildMethod } = options;
     log.warning('running the process');
     const macRun = await System.run(`bash ${cliDistPath}/platforms/mac/entrypoint.sh`, undefined, {
       silent,
@@ -44,6 +44,14 @@ class MacBuilder {
     // macOS *after* they had already done their work - the license was
     // activated or returned, and the command still reported an error.
     if (activateOnly || returnLicenseOnly) {
+      return;
+    }
+
+    // Same as docker.ts: the "# Build results #"/"Build succeeded!" strings
+    // validateBuild requires are printed only by the built-in build script,
+    // which is used only when buildMethod is empty. A custom method that exits
+    // 0 without building a player must not be reported as a failed build.
+    if (buildMethod) {
       return;
     }
 
