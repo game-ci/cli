@@ -101,7 +101,7 @@ class Docker {
   }
 
   static async run(image: string, options: Options) {
-    const { hostPlatform, hostOS, engine, activateOnly, runTests } = options;
+    const { hostPlatform, hostOS, engine, activateOnly, runTests, buildMethod } = options;
 
     this.assertProjectPathIsMounted(options);
 
@@ -185,9 +185,18 @@ class Docker {
       // reported as `There was an error building the project`. Test
       // outcomes are validated from the results XML by the caller, not from
       // build-log scraping, so there is nothing for validateBuild to do here.
+      //
+      // A custom buildMethod (unity-builder v6 regression) is the same case:
+      // the "# Build results #" block and "Build succeeded!" line come from
+      // the built-in UnityBuilderAction script, which is only copied into the
+      // project when buildMethod is empty. A user-supplied method that does
+      // something other than build a player (e.g. generating docs) and exits
+      // 0 produces neither, so requiring them rejected a successful run with
+      // "There was an error building the project". Exit code 0 is the only
+      // signal the CLI has for a custom method, matching v4/v5.
       switch (engine) {
         case "unity":
-          if (!activateOnly && !runTests) {
+          if (!activateOnly && !runTests && !buildMethod) {
             UnityBuildValidation.validateBuild(dockerRun.output);
           }
           break;

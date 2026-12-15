@@ -14,12 +14,14 @@ import { UnityLogsOptions } from '../../command-options/unity-logs-options.ts';
 import { PlatformValidation } from '../../logic/unity/platform-validation/platform-validation.ts';
 import { ProjectOptions } from '../../command-options/project-options.ts';
 import { scanForWindowsOnlyEditorPlugins } from '../../logic/unity/native-plugin-compatibility.ts';
+import { UnityProject } from '../../model/unity/project/unity-project.ts';
 
 export class UnityBuildCommand extends CommandBase implements CommandInterface {
   public async execute(options: Options): Promise<boolean> {
     const { hostPlatform, hostOS, engine } = options;
 
     PlatformValidation.checkCompatibility(options);
+    UnityProject.assertAssetsDirectory(options.projectPath || '.');
     CacheValidation.verify(options);
 
     // The Windows-only-Editor-plugin visibility gate (see

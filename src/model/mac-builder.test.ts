@@ -76,6 +76,16 @@ describe('MacBuilder.run build validation', () => {
     expect(validateMock).not.toHaveBeenCalled();
   });
 
+  it('skips build validation when a custom buildMethod is set', async () => {
+    System.run = mock(() => Promise.resolve({ output: 'Custom build method completed.', error: '' })) as any;
+    const validateMock = mock(() => {});
+    UnityBuildValidation.validateBuild = validateMock;
+
+    await MacBuilder.run({ ...baseOptions, buildMethod: 'MyNamespace.DocsBuilder.Run' });
+
+    expect(validateMock).not.toHaveBeenCalled();
+  });
+
   it('still validates the build for a normal unity build', async () => {
     System.run = mock(() => Promise.resolve({ output: 'Build succeeded!', error: '' })) as any;
     const validateMock = mock(() => {});

@@ -8,6 +8,7 @@ import { UnityOptions } from '../../command-options/unity-options.ts';
 import { Docker, RunnerImageTag } from '../../model/index.ts';
 import { HostRunner } from '../../model/host-runner.ts';
 import { PlatformSetup } from '../../logic/unity/platform-setup/index.ts';
+import { UnityProject } from '../../model/unity/project/unity-project.ts';
 import type { YargsInstance, Options } from '../../dependencies.ts';
 
 /**
@@ -90,6 +91,7 @@ export class UnityTestCommand extends CommandBase implements CommandInterface {
   }
 
   private async executeDocker(options: Options): Promise<boolean> {
+    UnityProject.assertAssetsDirectory(options.projectPath || '.');
     const { hostPlatform, local } = options;
 
     if (local) {

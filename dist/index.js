@@ -14604,8 +14604,32 @@ class UnityProject {
   static getLibraryFolder(projectPath) {
     return `${projectPath}/${UnityProject.libraryFolder}`;
   }
+  static getAssetsFolder(projectPath) {
+    return path.join(projectPath, "Assets");
+  }
+  static assertAssetsDirectory(projectPath) {
+    const assetsPath = UnityProject.getAssetsFolder(projectPath);
+    let isDirectory = false;
+    try {
+      isDirectory = fsSyncCompat.statSync(assetsPath).isDirectory();
+    } catch {
+      isDirectory = false;
+    }
+    if (isDirectory)
+      return;
+    throw new Error(String.dedent`
+      No Assets directory found at ${path.resolve(assetsPath)}.
+
+      Unity requires a project to have an Assets directory, even when it is empty. Git does not track empty directories, so an empty Assets folder can be silently missing from a fresh checkout. Create it and commit a placeholder file to keep it:
+
+        mkdir -p Assets
+        touch Assets/.gitkeep
+    `);
+  }
 }
-var init_unity_project = () => {};
+var init_unity_project = __esm(() => {
+  init_dependencies();
+});
 
 // src/logic/unity/cache/cache-validation.ts
 class CacheValidation {
@@ -14959,7 +14983,7 @@ class Docker {
     `);
   }
   static async run(image, options) {
-    const { hostPlatform, hostOS, engine, activateOnly, runTests } = options;
+    const { hostPlatform, hostOS, engine, activateOnly, runTests, buildMethod } = options;
     this.assertProjectPathIsMounted(options);
     if (engine === "unity" && !options.customImage && options.containerRegistryImageVersion === undefined && (!options.containerRegistryRepository || options.containerRegistryRepository === "unityci/editor") && /^unityci\/editor:(?:ubuntu|windows)-[\w.-]+-3$/.test(image)) {
       image = await resolveOfficialUnityEditorImage(image, async (candidate) => {
@@ -15005,7 +15029,7 @@ class Docker {
       });
       switch (engine) {
         case "unity":
-          if (!activateOnly && !runTests) {
+          if (!activateOnly && !runTests && !buildMethod) {
             UnityBuildValidation.validateBuild(dockerRun.output);
           }
           break;
@@ -266435,13 +266459,16 @@ class MacBuilder {
     return env;
   }
   static async run(options, silent = false) {
-    const { cliDistPath, engine, activateOnly, returnLicenseOnly } = options;
+    const { cliDistPath, engine, activateOnly, returnLicenseOnly, buildMethod } = options;
     log.warning("running the process");
     const macRun = await System.run(`bash ${cliDistPath}/platforms/mac/entrypoint.sh`, undefined, {
       silent,
       env: MacBuilder.buildEnv(options)
     });
     if (activateOnly || returnLicenseOnly) {
+      return;
+    }
+    if (buildMethod) {
       return;
     }
     switch (engine) {
@@ -267373,10 +267400,13 @@ function scanForWindowsOnlyEditorPlugins(projectPath) {
 }
 
 // src/command/build/unity-build-command.ts
+init_unity_project();
+
 class UnityBuildCommand extends CommandBase {
   async execute(options) {
     const { hostPlatform, hostOS, engine } = options;
     PlatformValidation.checkCompatibility(options);
+    UnityProject.assertAssetsDirectory(options.projectPath || ".");
     CacheValidation.verify(options);
     if (engine === "unity" && hostOS === "linux" && !options.skipNativePluginCheck) {
       UnityBuildCommand.warnAboutWindowsOnlyEditorPlugins(options);
@@ -268056,6 +268086,7 @@ class HostRunner {
 }
 
 // src/command/test/unity-test-command.ts
+init_unity_project();
 function defaultTestTargetPlatform(hostPlatform = process.platform) {
   switch (hostPlatform) {
     case "win32":
@@ -268088,6 +268119,7 @@ class UnityTestCommand extends CommandBase {
     }
   }
   async executeDocker(options) {
+    UnityProject.assertAssetsDirectory(options.projectPath || ".");
     const { hostPlatform, local } = options;
     if (local) {
       await HostRunner.run({ ...options, runTests: true });

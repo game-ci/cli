@@ -85,6 +85,31 @@ describe("Docker", () => {
     expect(validateBuildMock).not.toHaveBeenCalled();
   });
 
+  // unity-builder v6 regression: a custom buildMethod that does not build a
+  // player (e.g. generating docs) exits 0 without the built-in script's
+  // "# Build results #"/"Build succeeded!" output, and validateBuild rejected
+  // it as "There was an error building the project".
+  it("skips build-output validation for a custom buildMethod", async () => {
+    System.run = mock(() => Promise.resolve({ output: "Custom build method completed.", error: "" }));
+    const validateBuildMock = mock(() => {});
+    UnityBuildValidation.validateBuild = validateBuildMock;
+
+    await Docker.run("game-ci/unity-editor-stub:latest", {
+      hostOS: "linux",
+      hostPlatform: "linux",
+      currentWorkDir: "/home/runner/work/cli/cli",
+      homeDir: "/home/runner",
+      cliDistPath: "/home/runner/work/cli/cli/dist",
+      sshAgent: "",
+      gitPrivateToken: "",
+      dockerWorkspacePath: "/github/workspace",
+      engine: "unity",
+      buildMethod: "MyNamespace.DocsBuilder.Run",
+    } as any);
+
+    expect(validateBuildMock).not.toHaveBeenCalled();
+  });
+
   it("still validates build output for real (non-activate-only) builds", async () => {
     System.run = mock(() => Promise.resolve({ output: "# Build results #\nErrors: 0\nSize:", error: "" }));
     const validateBuildMock = mock(() => {});

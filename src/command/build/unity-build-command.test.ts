@@ -1,4 +1,8 @@
 import { describe, it, expect, mock, afterEach, beforeAll, afterAll } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { UnityProject } from '../../model/unity/project/unity-project.ts';
 import { Docker } from '../../model/index.ts';
 import { MacBuilder } from '../../model/mac-builder.ts';
 import { PlatformSetup } from '../../logic/unity/platform-setup/index.ts';
@@ -33,6 +37,7 @@ const originalMacBuilderRun = MacBuilder.run;
 const originalPlatformSetup = PlatformSetup.setup;
 const originalCheckCompatibility = PlatformValidation.checkCompatibility;
 const originalCacheVerify = CacheValidation.verify;
+const originalAssertAssetsDirectory = UnityProject.assertAssetsDirectory;
 let originalLogWarning: ((msg: any, ...args: any[]) => void) | undefined;
 let warningMock: ReturnType<typeof mock>;
 
@@ -46,6 +51,7 @@ afterEach(() => {
   PlatformSetup.setup = originalPlatformSetup;
   PlatformValidation.checkCompatibility = originalCheckCompatibility;
   CacheValidation.verify = originalCacheVerify;
+  UnityProject.assertAssetsDirectory = originalAssertAssetsDirectory;
   scanMock.mockClear();
   scanMock.mockReset();
   scanMock.mockImplementation(() => []);
@@ -70,6 +76,7 @@ const baseOptions = {
 
 function stubCollaborators() {
   PlatformValidation.checkCompatibility = mock(() => {});
+  UnityProject.assertAssetsDirectory = mock(() => {});
   CacheValidation.verify = mock(() => {});
   PlatformSetup.setup = mock(() => Promise.resolve());
   Docker.run = mock(() => Promise.resolve());
@@ -138,5 +145,21 @@ describe('UnityBuildCommand native plugin compatibility warning', () => {
     await command.execute({ ...baseOptions, hostPlatform: 'darwin', hostOS: 'darwin' });
 
     expect(scanMock).not.toHaveBeenCalled();
+  });
+
+  it('fails before launching Unity when the project has no Assets directory', async () => {
+    stubCollaborators();
+    // Use the real assertion to verify the command runs it before Docker.
+    UnityProject.assertAssetsDirectory = originalAssertAssetsDirectory;
+    const projectPath = mkdtempSync(join(tmpdir(), 'game-ci-build-missing-assets-'));
+    try {
+      const { UnityBuildCommand } = await import('./unity-build-command.ts');
+      const command = new UnityBuildCommand('build');
+
+      await expect(command.execute({ ...baseOptions, projectPath })).rejects.toThrow(/No Assets directory found/);
+      expect(Docker.run).not.toHaveBeenCalled();
+    } finally {
+      rmSync(projectPath, { recursive: true, force: true });
+    }
   });
 });
