@@ -261517,7 +261517,7 @@ function parseSteamCmdOutput(output, exitCode) {
 `).map((line) => line.trim()).filter(Boolean).slice(-5).join(" | ");
     reasons.push(tail ? `exit code ${exitCode}: ${tail}` : `exit code ${exitCode}`);
   }
-  return { success: false, buildId: "", failureReason: reasons.join("; ") };
+  return { success: false, buildId: "", failureReason: reasons.join("; "), commitUnconfirmed: Boolean(commitFailed) };
 }
 
 // plugins/steam-deploy/src/steamcmd-runner.ts
@@ -261600,12 +261600,164 @@ var init_steamcmd_runner = __esm(() => {
   LOCAL_STEAMCMD_CANDIDATES = process.platform === "win32" ? ["C:\\steamcmd\\steamcmd.exe", "C:\\Steam\\steamcmd.exe", "C:\\Program Files (x86)\\Steam\\steamcmd.exe"] : ["/usr/games/steamcmd", "/usr/bin/steamcmd", `${process.env.HOME}/steamcmd/steamcmd.sh`];
 });
 
+// plugins/steam-deploy/src/steam-build-verifier.ts
+import { randomBytes } from "node:crypto";
+function createRunMarker() {
+  return `[game-ci ${randomBytes(8).toString("hex")}]`;
+}
+function field(entry, name) {
+  if (!entry || typeof entry !== "object")
+    return;
+  const wanted = name.toLowerCase();
+  const key = Object.keys(entry).find((candidate) => candidate.toLowerCase() === wanted);
+  return key === undefined ? undefined : entry[key];
+}
+function entries(body, listName) {
+  const list = field(field(body, "response"), listName);
+  if (!list || typeof list !== "object")
+    return;
+  return Array.isArray(list) ? list.map((entry, index) => [String(index), entry]) : Object.entries(list);
+}
+function idOf(value) {
+  if (typeof value === "number" && Number.isInteger(value))
+    return String(value);
+  if (typeof value === "string" && /^\d+$/.test(value))
+    return value;
+  return;
+}
+
+class SteamBuildVerifier {
+  apiKey;
+  fetch;
+  sleep;
+  attempts;
+  intervalMs;
+  requestCount = 0;
+  constructor(apiKey, options = {}) {
+    this.apiKey = apiKey;
+    this.fetch = options.fetch ?? ((url, init) => globalThis.fetch(url, init));
+    this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.attempts = Math.max(1, options.attempts ?? 6);
+    this.intervalMs = options.intervalMs ?? 1e4;
+  }
+  async verify(lookup) {
+    const checksBranch = !DEFAULT_BRANCHES.has(lookup.branch.trim().toLowerCase());
+    let lastProblem;
+    let found;
+    for (let attempt = 1;attempt <= this.attempts; attempt++) {
+      if (attempt > 1)
+        await this.sleep(this.intervalMs);
+      if (!found) {
+        const build = await this.findBuild(lookup);
+        if (!build.ok) {
+          if (build.final)
+            return { kind: "unverifiable", reason: build.reason };
+          lastProblem = build.reason;
+          continue;
+        }
+        if (!build.value)
+          continue;
+        found = { kind: "registered", buildId: build.value, branch: "not-checked" };
+        if (!checksBranch)
+          return found;
+      }
+      const live = await this.liveBuildOf(lookup.appId, lookup.branch);
+      if (!live.ok) {
+        found = { kind: "registered", buildId: found.buildId, branch: "unknown", reason: live.reason };
+        if (live.final)
+          return found;
+        continue;
+      }
+      found = { kind: "registered", buildId: found.buildId, branch: "not-live" };
+      if (live.value === found.buildId)
+        return { ...found, branch: "live" };
+      if (live.value)
+        found.liveBuildId = live.value;
+    }
+    if (found)
+      return found;
+    return lastProblem ? { kind: "unverifiable", reason: lastProblem } : { kind: "not-found" };
+  }
+  async findBuild(lookup) {
+    const body = await this.get("GetAppBuilds", lookup.appId, {
+      count: String(BUILDS_TO_READ),
+      depot_details: "false"
+    });
+    if (!body.ok)
+      return body;
+    const builds = entries(body.value, "builds");
+    if (!builds)
+      return { ok: false, reason: "GetAppBuilds answered without a build list" };
+    const matches = builds.filter(([, entry]) => String(field(entry, "Description") ?? "").includes(lookup.marker)).map(([key, entry]) => idOf(field(entry, "BuildID")) ?? idOf(key)).filter((id) => id !== undefined).sort((one, other) => Number(other) - Number(one));
+    return { ok: true, value: matches[0] };
+  }
+  async liveBuildOf(appId, branch) {
+    const body = await this.get("GetAppBetas", appId, {});
+    if (!body.ok)
+      return body;
+    const betas = entries(body.value, "betas");
+    if (!betas)
+      return { ok: false, reason: "GetAppBetas answered without a branch list" };
+    const wanted = branch.trim().toLowerCase();
+    const match = betas.find(([name]) => name.toLowerCase() === wanted);
+    return { ok: true, value: match ? idOf(field(match[1], "BuildID")) : undefined };
+  }
+  async get(method, appId, query) {
+    const url = new URL(`${PARTNER_API}/${method}/v1/`);
+    url.searchParams.set("appid", appId);
+    for (const [name, value] of Object.entries(query))
+      url.searchParams.set(name, value);
+    url.searchParams.set("gameci", `${Date.now()}-${++this.requestCount}`);
+    const timeout = new AbortController;
+    const timer = setTimeout(() => timeout.abort(), REQUEST_TIMEOUT_MS);
+    let response;
+    let text;
+    try {
+      response = await this.fetch(url.toString(), {
+        headers: { "x-webapi-key": this.apiKey },
+        signal: timeout.signal
+      });
+      text = await response.text();
+    } catch (error) {
+      return { ok: false, reason: `${method} failed: ${error instanceof Error ? error.message : String(error)}` };
+    } finally {
+      clearTimeout(timer);
+    }
+    if (response.status === 401 || response.status === 403) {
+      return {
+        ok: false,
+        final: true,
+        reason: `Steam refused STEAM_WEB_API_KEY for ${method} (HTTP ${response.status}). ` + `Use a publisher key whose group owns app ${appId}; if the key is locked to IP addresses, this runner's address must be on the list.`
+      };
+    }
+    if (!response.ok)
+      return { ok: false, reason: `${method} answered HTTP ${response.status}` };
+    try {
+      return { ok: true, value: JSON.parse(text) };
+    } catch {
+      return { ok: false, reason: `${method} answered with something other than JSON` };
+    }
+  }
+}
+var PARTNER_API = "https://partner.steam-api.com/ISteamApps", BUILDS_TO_READ = 20, REQUEST_TIMEOUT_MS = 15000, DEFAULT_BRANCHES;
+var init_steam_build_verifier = __esm(() => {
+  DEFAULT_BRANCHES = new Set(["", "default", "public"]);
+});
+
 // plugins/steam-deploy/src/steam-deploy-command.ts
 import * as fs28 from "node:fs";
 import * as path28 from "node:path";
 
 class SteamDeployCommand {
   name = "Deploy steam";
+  runner;
+  createVerifier;
+  warn;
+  constructor(dependencies = {}) {
+    this.runner = dependencies.runner ?? new SteamCmdRunner;
+    this.createVerifier = dependencies.createVerifier ?? ((apiKey) => new SteamBuildVerifier(apiKey));
+    this.warn = dependencies.warn ?? ((message) => console.warn(message));
+  }
   async configureOptions(yargs) {
     yargs.option("appId", {
       describe: "Steam App ID",
@@ -261701,7 +261853,10 @@ class SteamDeployCommand {
       throw new Error(`Invalid first depot ID override "${options.firstDepotIdOverride}": depot IDs must contain digits only.`);
     }
     const branch = options.branch ?? "default";
-    const description = options.description ?? `${branch} build ${new Date().toISOString()}`;
+    const webApiKey = process.env.STEAM_WEB_API_KEY?.trim() || undefined;
+    const runMarker = webApiKey ? createRunMarker() : undefined;
+    const baseDescription = options.description ?? `${branch} build ${new Date().toISOString()}`;
+    const description = runMarker ? `${baseDescription} ${runMarker}` : baseDescription;
     const mode = options.mode ?? "auto";
     const extraExclusions = options.extraExclusions ? options.extraExclusions.split(",").map((s) => s.trim()) : undefined;
     const includeDebugSymbols = options.debugBranch ?? false;
@@ -261752,8 +261907,7 @@ class SteamDeployCommand {
     fs28.writeFileSync(path28.join(absoluteBuildPath, "manifest.vdf"), appVdf, "utf8");
     const depotIdList = depotEntries.map((d) => d.depotId).join(", ");
     console.log(`Deploying ${absoluteBuildPath} to Steam app ${appId}, depot(s) ${depotIdList}, branch "${branch}"`);
-    const runner = new SteamCmdRunner;
-    const result = await runner.run({
+    const result = await this.runner.run({
       buildDir: absoluteBuildPath,
       username,
       password,
@@ -261764,6 +261918,10 @@ class SteamDeployCommand {
       configVdfBase64
     });
     if (!result.success) {
+      if (result.commitUnconfirmed && webApiKey && runMarker) {
+        const verdict = await this.createVerifier(webApiKey).verify({ appId, marker: runMarker, branch });
+        return this.settleUnconfirmedCommit(result.failureReason ?? "", verdict, branch, runMarker);
+      }
       throw new Error(`Steam deployment failed: ${result.failureReason}`);
     }
     if (result.buildId) {
@@ -261771,6 +261929,27 @@ class SteamDeployCommand {
     } else {
       console.log("Steam deployment succeeded (no BuildID found in output).");
     }
+    return true;
+  }
+  settleUnconfirmedCommit(steamCmdReason, verdict, branch, runMarker) {
+    if (verdict.kind === "not-found") {
+      throw new Error(`Steam deployment failed: ${steamCmdReason} Steam's build history lists no build with this run's marker ${runMarker}.`);
+    }
+    if (verdict.kind === "unverifiable") {
+      throw new Error(`Steam deployment failed: ${steamCmdReason} Could not ask Steam whether the build registered: ${verdict.reason}`);
+    }
+    const registered = `Steam registered this run's build as BuildID ${verdict.buildId}`;
+    const instead = `Set BuildID ${verdict.buildId} live on "${branch}" in the Steamworks build manager instead of retrying, which would upload a duplicate.`;
+    if (verdict.branch === "not-live") {
+      const pointsAt = verdict.liveBuildId ? `BuildID ${verdict.liveBuildId}` : "no build";
+      throw new Error(`Steam deployment failed: ${registered}, but branch "${branch}" points at ${pointsAt}. ${instead}`);
+    }
+    if (verdict.branch === "unknown") {
+      throw new Error(`Steam deployment failed: ${registered}, but its branch "${branch}" could not be read: ${verdict.reason}. ${instead}`);
+    }
+    const live = verdict.branch === "live" ? `, live on branch "${branch}"` : "";
+    this.warn(`[game-ci] WARNING: SteamCMD reported a failure, but ${registered}${live}, so the deploy succeeded. SteamCMD said: ${steamCmdReason}`);
+    console.log(`Steam deployment succeeded. BuildID: ${verdict.buildId}`);
     return true;
   }
   parseFileMappings(entries) {
@@ -261824,13 +262003,16 @@ var MAX_EXTRA_DEPOTS = 9;
 var init_steam_deploy_command = __esm(() => {
   init_vdf_generator();
   init_steamcmd_runner();
+  init_steam_build_verifier();
 });
 
 // plugins/steam-deploy/src/index.ts
 var exports_src = {};
 __export(exports_src, {
+  SteamBuildVerifier: () => SteamBuildVerifier,
   SteamCmdRunner: () => SteamCmdRunner,
   SteamDeployCommand: () => SteamDeployCommand,
+  createRunMarker: () => createRunMarker,
   default: () => src_default,
   generateAppVdf: () => generateAppVdf,
   generateDepotVdf: () => generateDepotVdf,
@@ -261844,6 +262026,7 @@ var init_src = __esm(() => {
   init_steam_deploy_command();
   init_vdf_generator();
   init_steamcmd_runner();
+  init_steam_build_verifier();
   steamDeployPlugin = {
     name: "steam-deploy",
     version: "0.1.0",

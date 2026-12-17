@@ -39,3 +39,4 @@ export { SteamDeployCommand } from "./steam-deploy-command";
 export { generateAppVdf, generateDepotVdf } from "./vdf-generator";
 export { parseSteamCmdOutput } from "./parse-steamcmd-output";
 export { SteamCmdRunner, resolveUseDocker } from "./steamcmd-runner";
+export { SteamBuildVerifier, createRunMarker } from "./steam-build-verifier";

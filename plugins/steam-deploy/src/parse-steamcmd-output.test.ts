@@ -7,6 +7,14 @@ describe("parseSteamCmdOutput", () => {
     expect(result.success).toBe(false);
     expect(result.failureReason).toContain("AppID 3570680");
     expect(result.failureReason).toContain("Check the Steamworks build manager");
+    expect(result.commitUnconfirmed).toBe(true);
+  });
+
+  it("flags only an unconfirmed commit as one Steam can be asked about", () => {
+    const result = parseSteamCmdOutput("ERROR! Build for depot 1001 failed : Invalid Parameter", 6);
+
+    expect(result.success).toBe(false);
+    expect(result.commitUnconfirmed).toBe(false);
   });
   it("reports success and captures the BuildID when the output explicitly confirms success", () => {
     const output = "Uploading content...\nSuccessfully finished AppID 123 build (BuildID 45678910).\n";
