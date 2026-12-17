@@ -91,7 +91,9 @@ export class UnityTestCommand extends CommandBase implements CommandInterface {
   }
 
   private async executeDocker(options: Options): Promise<boolean> {
-    UnityProject.assertAssetsDirectory(options.projectPath || '.');
+    // In packageMode, projectPath is a UPM package, which has no Assets
+    // directory; the test scripts create a throwaway project around it.
+    if (!options.packageMode) UnityProject.assertAssetsDirectory(options.projectPath || '.');
     const { hostPlatform, local } = options;
 
     if (local) {
