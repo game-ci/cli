@@ -204,6 +204,20 @@ describe("SteamBuildVerifier", () => {
     expect(reason).not.toContain(KEY);
   });
 
+  it("reports a refused key even when its body cannot be read", async () => {
+    let calls = 0;
+    const fetch: VerifierFetch = async () => {
+      calls++;
+      return { status: 403, ok: false, text: () => Promise.reject(new Error("body reset")) };
+    };
+
+    const verdict = await verifier(fetch).instance.verify({ appId: "3570680", marker: MARKER, branch: "default" });
+
+    expect(calls).toBe(1);
+    expect(verdict.kind).toBe("unverifiable");
+    expect((verdict as { reason: string }).reason).toContain("HTTP 403");
+  });
+
   it("keeps asking through a failing call and reports the last problem", async () => {
     const { fetch, calls } = scriptedFetch({ builds: [new Error("socket hang up")] });
 

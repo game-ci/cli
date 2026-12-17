@@ -180,30 +180,42 @@ export class SteamBuildVerifier {
 
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), REQUEST_TIMEOUT_MS);
-    let response: VerifierResponse;
+    const failed = (error: unknown): Answer<unknown> => ({
+      ok: false,
+      reason: `${method} failed: ${error instanceof Error ? error.message : String(error)}`,
+    });
     let text: string;
     try {
-      response = await this.fetch(url.toString(), {
-        headers: { "x-webapi-key": this.apiKey },
-        signal: timeout.signal,
-      });
-      text = await response.text();
-    } catch (error) {
-      return { ok: false, reason: `${method} failed: ${error instanceof Error ? error.message : String(error)}` };
+      let response: VerifierResponse;
+      try {
+        response = await this.fetch(url.toString(), {
+          headers: { "x-webapi-key": this.apiKey },
+          signal: timeout.signal,
+        });
+      } catch (error) {
+        return failed(error);
+      }
+
+      // Judged by the status alone: a refusal stands even when its body cannot be read.
+      if (response.status === 401 || response.status === 403) {
+        return {
+          ok: false,
+          final: true,
+          reason:
+            `Steam refused STEAM_WEB_API_KEY for ${method} (HTTP ${response.status}). ` +
+            `Use a publisher key whose group owns app ${appId}; if the key is locked to IP addresses, this runner's address must be on the list.`,
+        };
+      }
+      if (!response.ok) return { ok: false, reason: `${method} answered HTTP ${response.status}` };
+
+      try {
+        text = await response.text();
+      } catch (error) {
+        return failed(error);
+      }
     } finally {
       clearTimeout(timer);
     }
-
-    if (response.status === 401 || response.status === 403) {
-      return {
-        ok: false,
-        final: true,
-        reason:
-          `Steam refused STEAM_WEB_API_KEY for ${method} (HTTP ${response.status}). ` +
-          `Use a publisher key whose group owns app ${appId}; if the key is locked to IP addresses, this runner's address must be on the list.`,
-      };
-    }
-    if (!response.ok) return { ok: false, reason: `${method} answered HTTP ${response.status}` };
 
     try {
       return { ok: true, value: JSON.parse(text) };

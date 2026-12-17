@@ -261710,28 +261710,38 @@ class SteamBuildVerifier {
     url.searchParams.set("gameci", `${Date.now()}-${++this.requestCount}`);
     const timeout = new AbortController;
     const timer = setTimeout(() => timeout.abort(), REQUEST_TIMEOUT_MS);
-    let response;
+    const failed = (error) => ({
+      ok: false,
+      reason: `${method} failed: ${error instanceof Error ? error.message : String(error)}`
+    });
     let text;
     try {
-      response = await this.fetch(url.toString(), {
-        headers: { "x-webapi-key": this.apiKey },
-        signal: timeout.signal
-      });
-      text = await response.text();
-    } catch (error) {
-      return { ok: false, reason: `${method} failed: ${error instanceof Error ? error.message : String(error)}` };
+      let response;
+      try {
+        response = await this.fetch(url.toString(), {
+          headers: { "x-webapi-key": this.apiKey },
+          signal: timeout.signal
+        });
+      } catch (error) {
+        return failed(error);
+      }
+      if (response.status === 401 || response.status === 403) {
+        return {
+          ok: false,
+          final: true,
+          reason: `Steam refused STEAM_WEB_API_KEY for ${method} (HTTP ${response.status}). ` + `Use a publisher key whose group owns app ${appId}; if the key is locked to IP addresses, this runner's address must be on the list.`
+        };
+      }
+      if (!response.ok)
+        return { ok: false, reason: `${method} answered HTTP ${response.status}` };
+      try {
+        text = await response.text();
+      } catch (error) {
+        return failed(error);
+      }
     } finally {
       clearTimeout(timer);
     }
-    if (response.status === 401 || response.status === 403) {
-      return {
-        ok: false,
-        final: true,
-        reason: `Steam refused STEAM_WEB_API_KEY for ${method} (HTTP ${response.status}). ` + `Use a publisher key whose group owns app ${appId}; if the key is locked to IP addresses, this runner's address must be on the list.`
-      };
-    }
-    if (!response.ok)
-      return { ok: false, reason: `${method} answered HTTP ${response.status}` };
     try {
       return { ok: true, value: JSON.parse(text) };
     } catch {
