@@ -171,4 +171,52 @@ describe('UnityTestCommand', () => {
       rmSync(projectPath, { recursive: true, force: true });
     }
   });
+
+  it('runs a package without an Assets directory in packageMode', async () => {
+    UnityProject.assertAssetsDirectory = originalAssertAssetsDirectory;
+    const projectPath = mkdtempSync(join(tmpdir(), 'game-ci-test-package-mode-'));
+    PlatformSetup.setup = mock(() => Promise.resolve());
+    const dockerRunMock = mock(() => Promise.resolve());
+    Docker.run = dockerRunMock;
+    try {
+      const command = new UnityTestCommand('test');
+
+      const result = await command.execute({
+        docker: true,
+        hostPlatform: 'linux',
+        engineVersion: '2022.3.20f1',
+        projectPath,
+        packageMode: true,
+      } as any);
+
+      expect(result).toBe(true);
+      expect(dockerRunMock).toHaveBeenCalledTimes(1);
+    } finally {
+      rmSync(projectPath, { recursive: true, force: true });
+    }
+  });
+
+  it('runs a package without an Assets directory in packageMode with --local', async () => {
+    UnityProject.assertAssetsDirectory = originalAssertAssetsDirectory;
+    const projectPath = mkdtempSync(join(tmpdir(), 'game-ci-test-package-mode-local-'));
+    const hostRunnerRunMock = mock(() => Promise.resolve());
+    HostRunner.run = hostRunnerRunMock;
+    try {
+      const command = new UnityTestCommand('test');
+
+      const result = await command.execute({
+        docker: true,
+        local: true,
+        hostPlatform: 'linux',
+        engineVersion: '2022.3.20f1',
+        projectPath,
+        packageMode: true,
+      } as any);
+
+      expect(result).toBe(true);
+      expect(hostRunnerRunMock).toHaveBeenCalledTimes(1);
+    } finally {
+      rmSync(projectPath, { recursive: true, force: true });
+    }
+  });
 });

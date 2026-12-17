@@ -268119,7 +268119,8 @@ class UnityTestCommand extends CommandBase {
     }
   }
   async executeDocker(options) {
-    UnityProject.assertAssetsDirectory(options.projectPath || ".");
+    if (!options.packageMode)
+      UnityProject.assertAssetsDirectory(options.projectPath || ".");
     const { hostPlatform, local } = options;
     if (local) {
       await HostRunner.run({ ...options, runTests: true });
