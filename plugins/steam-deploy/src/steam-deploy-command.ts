@@ -1,7 +1,14 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { generateAppVdf, generateDepotVdf, type FileMappingOption, type FilePropertyOption } from "./vdf-generator";
-import { SteamCmdRunner, resolveUseDocker } from "./steamcmd-runner";
+import { SteamCmdRunner, resolveUseDocker, type RunSteamCmdOptions } from "./steamcmd-runner";
+import type { SteamCmdParseResult } from "./parse-steamcmd-output";
+import {
+  SteamBuildVerifier,
+  createRunMarker,
+  type CommitVerdict,
+  type SteamBuildLookup,
+} from "./steam-build-verifier";
 
 const MAX_EXTRA_DEPOTS = 9;
 
@@ -33,12 +40,28 @@ export interface SteamDeployOptions {
   [key: string]: unknown;
 }
 
+export interface SteamDeployDependencies {
+  runner?: { run(options: RunSteamCmdOptions): Promise<SteamCmdParseResult> };
+  createVerifier?: (apiKey: string) => { verify(lookup: SteamBuildLookup): Promise<CommitVerdict> };
+  warn?: (message: string) => void;
+}
+
 interface YargsLike {
   option: (name: string, config: Record<string, unknown>) => YargsLike;
 }
 
 export class SteamDeployCommand {
   public readonly name = "Deploy steam";
+
+  private readonly runner: NonNullable<SteamDeployDependencies["runner"]>;
+  private readonly createVerifier: NonNullable<SteamDeployDependencies["createVerifier"]>;
+  private readonly warn: NonNullable<SteamDeployDependencies["warn"]>;
+
+  constructor(dependencies: SteamDeployDependencies = {}) {
+    this.runner = dependencies.runner ?? new SteamCmdRunner();
+    this.createVerifier = dependencies.createVerifier ?? ((apiKey) => new SteamBuildVerifier(apiKey));
+    this.warn = dependencies.warn ?? ((message) => console.warn(message));
+  }
 
   public async configureOptions(yargs: YargsLike): Promise<void> {
     yargs
@@ -172,7 +195,12 @@ export class SteamDeployCommand {
       );
     }
     const branch = options.branch ?? "default";
-    const description = options.description ?? `${branch} build ${new Date().toISOString()}`;
+    // A publisher key lets the deploy ask Steam about a commit SteamCMD could
+    // not confirm; the run marker is how Steam's build history names this run.
+    const webApiKey = process.env.STEAM_WEB_API_KEY?.trim() || undefined;
+    const runMarker = webApiKey ? createRunMarker() : undefined;
+    const baseDescription = options.description ?? `${branch} build ${new Date().toISOString()}`;
+    const description = runMarker ? `${baseDescription} ${runMarker}` : baseDescription;
     const mode = (options.mode ?? "auto") as "auto" | "local" | "docker";
     const extraExclusions = options.extraExclusions
       ? options.extraExclusions.split(",").map((s) => s.trim())
@@ -250,8 +278,7 @@ export class SteamDeployCommand {
 
     // Steam Guard TOTP and a pre-authorized config.vdf are both credentials -
     // env vars only, never CLI arguments (argv can leak through process listings).
-    const runner = new SteamCmdRunner();
-    const result = await runner.run({
+    const result = await this.runner.run({
       buildDir: absoluteBuildPath,
       username,
       password,
@@ -263,6 +290,10 @@ export class SteamDeployCommand {
     });
 
     if (!result.success) {
+      if (result.commitUnconfirmed && webApiKey && runMarker) {
+        const verdict = await this.createVerifier(webApiKey).verify({ appId, marker: runMarker, branch });
+        return this.settleUnconfirmedCommit(result.failureReason ?? "", verdict, branch, runMarker);
+      }
       throw new Error(`Steam deployment failed: ${result.failureReason}`);
     }
 
@@ -272,6 +303,48 @@ export class SteamDeployCommand {
       console.log("Steam deployment succeeded (no BuildID found in output).");
     }
 
+    return true;
+  }
+
+  /**
+   * Decides a deploy SteamCMD reported as an unconfirmed commit from what
+   * Steam itself lists. A registered build must not be uploaded again, so
+   * every failure from here on says what to do instead of retrying.
+   */
+  private settleUnconfirmedCommit(
+    steamCmdReason: string,
+    verdict: CommitVerdict,
+    branch: string,
+    runMarker: string,
+  ): boolean {
+    if (verdict.kind === "not-found") {
+      throw new Error(
+        `Steam deployment failed: ${steamCmdReason} Steam's build history lists no build with this run's marker ${runMarker}.`,
+      );
+    }
+    if (verdict.kind === "unverifiable") {
+      throw new Error(
+        `Steam deployment failed: ${steamCmdReason} Could not ask Steam whether the build registered: ${verdict.reason}`,
+      );
+    }
+
+    const registered = `Steam registered this run's build as BuildID ${verdict.buildId}`;
+    const instead = `Set BuildID ${verdict.buildId} live on "${branch}" in the Steamworks build manager instead of retrying, which would upload a duplicate.`;
+    if (verdict.branch === "not-live") {
+      const pointsAt = verdict.liveBuildId ? `BuildID ${verdict.liveBuildId}` : "no build";
+      throw new Error(`Steam deployment failed: ${registered}, but branch "${branch}" points at ${pointsAt}. ${instead}`);
+    }
+    if (verdict.branch === "unknown") {
+      throw new Error(
+        `Steam deployment failed: ${registered}, but its branch "${branch}" could not be read: ${verdict.reason}. ${instead}`,
+      );
+    }
+
+    const live = verdict.branch === "live" ? `, live on branch "${branch}"` : "";
+    this.warn(
+      `[game-ci] WARNING: SteamCMD reported a failure, but ${registered}${live}, so the deploy succeeded. SteamCMD said: ${steamCmdReason}`,
+    );
+    console.log(`Steam deployment succeeded. BuildID: ${verdict.buildId}`);
     return true;
   }
 

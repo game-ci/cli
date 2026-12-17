@@ -23,6 +23,12 @@ export interface SteamCmdParseResult {
   buildId: string;
   /** Populated on failure with a specific, actionable reason where the output allows identifying one. */
   failureReason?: string;
+  /**
+   * SteamCMD reported "Failed to commit build": the upload finished but
+   * SteamCMD could not confirm that Steam registered the build, which it
+   * sometimes did (game-ci/cli#310). Steam's build history can settle it.
+   */
+  commitUnconfirmed?: boolean;
 }
 
 export function parseSteamCmdOutput(output: string, exitCode: number): SteamCmdParseResult {
@@ -77,5 +83,5 @@ export function parseSteamCmdOutput(output: string, exitCode: number): SteamCmdP
     reasons.push(tail ? `exit code ${exitCode}: ${tail}` : `exit code ${exitCode}`);
   }
 
-  return { success: false, buildId: "", failureReason: reasons.join("; ") };
+  return { success: false, buildId: "", failureReason: reasons.join("; "), commitUnconfirmed: Boolean(commitFailed) };
 }
