@@ -11,6 +11,10 @@ import { PluginRegistry } from '../plugin/plugin-registry.ts';
  */
 export class RemoteOptions implements IOptions {
   public static async configure(yargs: YargsInstance): Promise<void> {
+    // Provider plugins register their own options (containerMemory, awsStackName, kubeConfig, etc.)
+    const engine = (yargs as any).parsed?.argv?.engine || '*';
+    await PluginRegistry.ensureForOptions(engine);
+
     yargs.option('providerStrategy', {
       description: `Provider strategy for orchestrated jobs (${PluginRegistry.getAvailableProviders().join(', ') || 'none registered'})`,
       type: 'string',
@@ -25,8 +29,6 @@ export class RemoteOptions implements IOptions {
       default: '',
     });
 
-    // Provider plugins register their own options (containerMemory, awsStackName, kubeConfig, etc.)
-    const engine = (yargs as any).parsed?.argv?.engine || '*';
     await PluginRegistry.configureOptions(engine, yargs);
   }
 }

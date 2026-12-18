@@ -243,6 +243,49 @@ describe('CLI Plugin Adapter', () => {
       const bp = createBuildParametersFromCliOptions({});
       expect(bp.middlewarePipeline).toBe('');
     });
+
+    it('defaults the builder repo to game-ci/cli', () => {
+      const bp = createBuildParametersFromCliOptions({});
+      expect(bp.orchestratorRepoName).toBe('game-ci/cli');
+    });
+
+    it('maps builderUrl from CLI options', () => {
+      const bp = createBuildParametersFromCliOptions({
+        builderUrl: 'https://example.com/game-ci.tar.gz',
+      });
+      expect(bp.builderUrl).toBe('https://example.com/game-ci.tar.gz');
+    });
+
+    it('threads the host CLI build identity from GAME_CI_CLI_BUILD_* env vars', () => {
+      const previousRelease = process.env.GAME_CI_CLI_BUILD_RELEASE;
+      const previousCommit = process.env.GAME_CI_CLI_BUILD_COMMIT;
+      process.env.GAME_CI_CLI_BUILD_RELEASE = 'edge';
+      process.env.GAME_CI_CLI_BUILD_COMMIT = 'a'.repeat(40);
+
+      try {
+        const bp = createBuildParametersFromCliOptions({});
+        expect(bp.cliBuildRelease).toBe('edge');
+        expect(bp.cliBuildCommit).toBe('a'.repeat(40));
+      } finally {
+        if (previousRelease === undefined) delete process.env.GAME_CI_CLI_BUILD_RELEASE;
+        else process.env.GAME_CI_CLI_BUILD_RELEASE = previousRelease;
+        if (previousCommit === undefined) delete process.env.GAME_CI_CLI_BUILD_COMMIT;
+        else process.env.GAME_CI_CLI_BUILD_COMMIT = previousCommit;
+      }
+    });
+
+    it('prefers explicit cliBuildRelease/cliBuildCommit options over env', () => {
+      const previousRelease = process.env.GAME_CI_CLI_BUILD_RELEASE;
+      process.env.GAME_CI_CLI_BUILD_RELEASE = 'edge';
+
+      try {
+        const bp = createBuildParametersFromCliOptions({ cliBuildRelease: 'v1.2.3' });
+        expect(bp.cliBuildRelease).toBe('v1.2.3');
+      } finally {
+        if (previousRelease === undefined) delete process.env.GAME_CI_CLI_BUILD_RELEASE;
+        else process.env.GAME_CI_CLI_BUILD_RELEASE = previousRelease;
+      }
+    });
   });
 
   describe('middlewareFiles CLI reachability', () => {

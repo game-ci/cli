@@ -7,8 +7,10 @@ import remoteCliAsyncWorkflowCommand from '../cli/commands/remote-cli-async-work
 /**
  * The remote-cli commands, as game-ci CLI commands.
  *
- * Remote build containers clone game-ci/cli and run its dist/index.js (see
- * BuildAutomationWorkflow and AsyncWorkflow), which is the game-ci CLI, not this package's own
+ * Remote build containers run the game-ci CLI (see BuildAutomationWorkflow
+ * and AsyncWorkflow): a compiled host downloads its matching release/edge
+ * archive, while a source checkout clones game-ci/cli and runs its
+ * dist/index.js. Either way that is the game-ci CLI, not this package's own
  * src/cli.ts. These commands therefore have to reach the game-ci CLI through
  * this plugin, or every remote build fails at `remote-cli-pre-build` with
  * "Unknown argument".

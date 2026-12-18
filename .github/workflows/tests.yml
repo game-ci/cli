@@ -93,7 +93,8 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           # Pinned: the dist/index.js check below rebuilds the bundle, and
-          # another Bun could bundle it differently.
+          # another Bun could bundle it differently. Keep in step with
+          # build-cli.yml's pinned Bun.
           bun-version-file: package.json
       - name: Install dependencies
         run: bun install
@@ -108,26 +109,19 @@ jobs:
       - name: Steam deploy tests
         run: bun run test
         working-directory: plugins/steam-deploy
-      # The compiled binary carries dist/ inside it (see
-      # scripts/generate-embedded-assets.mjs). If the committed generated
-      # file drifts from dist/, a release ships a binary whose assets are
-      # silently out of date - the exact class of bug that stale, committed
-      # test-result XMLs already caused once (game-ci/unity-test-runner#310).
-      # Compares the content hash and file index rather than the generated
-      # file's bytes: gzip output is not byte-reproducible across zlib
-      # versions, so a byte comparison failed purely because CI runs a
-      # different Node than the machine that generated it.
-      - name: Verify embedded assets are up to date
-        run: node scripts/generate-embedded-assets.mjs --check
-      # Remote build containers clone this repository and run the committed
-      # dist/index.js (the orchestrator's BuildAutomationWorkflow), so a stale
-      # bundle ships old code to every remote build. The bundle imports the
-      # embedded assets, so they are checked first.
-      - name: Verify dist/index.js is up to date
+      # src/generated/embedded-assets.ts is generated from dist/ on demand
+      # (see scripts/generate-embedded-assets.mjs) and no longer committed, so
+      # two PRs touching dist/ can't conflict over it. `bun run build` and
+      # `bun run test` regenerate it themselves.
+      # Remote build containers clone this repository and run dist/index.js
+      # (the orchestrator's BuildAutomationWorkflow), so a stale committed
+      # bundle ships old code to every remote build. This step also proves the
+      # generated assets and bundle still compile with the pinned Bun.
+      - name: Build CLI bundle
         run: |
           bun run build
           git diff --quiet -- dist/index.js || {
-            echo "::error::dist/index.js is out of date. Run 'node scripts/generate-embedded-assets.mjs', then 'bun run build' with the Bun in package.json's packageManager, and commit both."
+            echo "::error::dist/index.js is out of date. Run 'bun run build' with the Bun in package.json's packageManager and commit it."
             exit 1
           }
       # dist/platforms and dist/default-build-script are hand-maintained

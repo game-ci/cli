@@ -33,16 +33,21 @@ describe("Cli plugin loading", () => {
   // compile-time import straight into plugins/orchestrator's internals
   // (`from '../plugins/orchestrator/src/cli-plugin/index.ts'`) - core
   // depending directly on a plugin, not "loaded using a mechanism" the way
-  // every other plugin is. It's now loaded through PluginLoader.load(),
-  // resolved by its public package name/export map, same as any
-  // externally-loaded plugin - it's just always in the default load list.
-  it("loads orchestrator through PluginLoader by package name during default setup (not a static import)", async () => {
+  // every other plugin is. It is resolved by its public package name/export
+  // map, and deferred now: loading its provider SDKs on every CLI invocation
+  // was measurable (~200ms from source), and only orchestrate/remote need it.
+  it("defers the orchestrator plugin until a command that needs it runs", async () => {
     const cli = new Cli([], process.cwd());
 
     await cli.setup();
 
-    expect(PluginRegistry.getRegisteredPlugins().some((plugin) => plugin.name === "orchestrator")).toBe(true);
-  });
+    expect(PluginRegistry.hasPlugin("orchestrator")).toBe(false);
+    expect(PluginRegistry.isDeferred("orchestrator")).toBe(true);
+
+    await PluginRegistry.ensureForCommand("orchestrate");
+
+    expect(PluginRegistry.hasPlugin("orchestrator")).toBe(true);
+  }, 30000);
 
   it("loads steam-deploy through PluginLoader and resolves `deploy steam` without engine detection", async () => {
     const cli = new Cli([], process.cwd());
@@ -81,6 +86,7 @@ describe("Cli plugin loading", () => {
       "remote-cli-log-stream",
       "remote-cli-async-workflow",
     ]) {
+      await PluginRegistry.ensureForCommand(name);
       expect(new CommandFactory().createCommand([name]).name).toBe(name);
     }
   });

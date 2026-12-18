@@ -24,3 +24,8 @@ logs/*
 # version a build from it ("Branch is dirty. Refusing to base semantic version
 # on uncommitted changes").
 /game-ci
+
+# Generated from dist/ by `bun run build:assets` (and automatically by
+# `bun run build` / `bun run test`). Never commit it: it changes with every
+# dist/ edit and conflicts on every PR pair that touches the same area.
+/src/generated/embedded-assets.ts

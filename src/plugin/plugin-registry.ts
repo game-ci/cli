@@ -11,6 +11,21 @@ import { CommandInterface } from "../command/command-interface.ts";
 const globalLogger = typeof globalThis !== "undefined" && "log" in globalThis ? (globalThis as any).log : undefined;
 
 /**
+ * A built-in plugin whose module is only imported once a CLI invocation
+ * actually needs it. Hints say which commands/options trigger that import;
+ * the plugin manifest itself is not inspected until then.
+ */
+export type DeferredPlugin = {
+  name: string;
+  load: () => Promise<GameCIPlugin>;
+  commands?: readonly string[];
+  options?: readonly string[];
+};
+
+const matches = (pattern: string, value: string): boolean =>
+  pattern === "*" || pattern === value || (pattern.endsWith("*") && value.startsWith(pattern.slice(0, -1)));
+
+/**
  * Central plugin registry.
  *
  * Plugins register themselves here. The CLI core queries the registry
@@ -23,6 +38,72 @@ export class PluginRegistry {
   private static commandPlugins: CommandPlugin[] = [];
   private static optionsPlugins: OptionsPlugin[] = [];
   private static providerConstructors: Map<string, new (bp: any) => ProviderPlugin> = new Map();
+  private static deferred = new Map<string, DeferredPlugin>();
+  private static loading = new Map<string, Promise<void>>();
+
+  /**
+   * Reserve a plugin name and defer its import until a matching command or
+   * options configuration needs it. Registering the same name again is a no-op.
+   */
+  static registerLazy(plugin: DeferredPlugin): void {
+    if (PluginRegistry.hasPlugin(plugin.name) || PluginRegistry.deferred.has(plugin.name)) return;
+
+    PluginRegistry.deferred.set(plugin.name, plugin);
+  }
+
+  static isDeferred(name: string): boolean {
+    return PluginRegistry.deferred.has(name);
+  }
+
+  /**
+   * Import and register a deferred plugin if it has not been registered yet.
+   */
+  static async ensurePlugin(name: string): Promise<void> {
+    if (PluginRegistry.hasPlugin(name)) {
+      PluginRegistry.deferred.delete(name);
+      return;
+    }
+
+    const inFlight = PluginRegistry.loading.get(name);
+    if (inFlight) return inFlight;
+
+    const descriptor = PluginRegistry.deferred.get(name);
+    if (!descriptor) return;
+
+    const pending = (async () => {
+      const plugin = await descriptor.load();
+      PluginRegistry.deferred.delete(name);
+      await PluginRegistry.registerOnce(plugin);
+    })().finally(() => {
+      PluginRegistry.loading.delete(name);
+    });
+    PluginRegistry.loading.set(name, pending);
+
+    return pending;
+  }
+
+  /** Import and register every deferred plugin whose hints match `command`. */
+  static async ensureForCommand(command: string): Promise<void> {
+    const names = [...PluginRegistry.deferred.values()]
+      .filter((plugin) => plugin.commands?.some((pattern) => matches(pattern, command)))
+      .map((plugin) => plugin.name);
+
+    await Promise.all(names.map((name) => PluginRegistry.ensurePlugin(name)));
+  }
+
+  /** Import and register every deferred plugin whose hints match `engine`. */
+  static async ensureForOptions(engine: string): Promise<void> {
+    const names = [...PluginRegistry.deferred.values()]
+      .filter((plugin) => plugin.options?.some((pattern) => matches(pattern, engine)))
+      .map((plugin) => plugin.name);
+
+    await Promise.all(names.map((name) => PluginRegistry.ensurePlugin(name)));
+  }
+
+  /** Import and register every deferred plugin. */
+  static async ensureAllDeferred(): Promise<void> {
+    await Promise.all([...PluginRegistry.deferred.keys()].map((name) => PluginRegistry.ensurePlugin(name)));
+  }
 
   /**
    * Register a plugin. Indexes its engine detectors, commands, options, and providers.
@@ -118,6 +199,8 @@ export class PluginRegistry {
    * Configure options from all plugins matching the given engine.
    */
   static async configureOptions(engine: string, yargs: YargsInstance): Promise<void> {
+    await PluginRegistry.ensureForOptions(engine);
+
     for (const plugin of PluginRegistry.optionsPlugins) {
       if (plugin.engine === engine || plugin.engine === "*") {
         await plugin.configure(yargs);
@@ -164,5 +247,7 @@ export class PluginRegistry {
     PluginRegistry.commandPlugins = [];
     PluginRegistry.optionsPlugins = [];
     PluginRegistry.providerConstructors = new Map();
+    PluginRegistry.deferred = new Map();
+    PluginRegistry.loading = new Map();
   }
 }

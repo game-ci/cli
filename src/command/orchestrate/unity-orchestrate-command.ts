@@ -4,7 +4,6 @@ import { CommandBase } from '../command-base.ts';
 import { RemoteOptions } from '../../command-options/remote-options.ts';
 import { ProjectOptions } from '../../command-options/project-options.ts';
 import { OrchestrateBuildOptions } from '../../command-options/orchestrate-build-options.ts';
-import { Orchestrator, ImageTag, createBuildParametersFromCliOptions } from '@game-ci/orchestrator/cli-plugin';
 
 /**
  * Provider-backed orchestration command.
@@ -14,9 +13,16 @@ import { Orchestrator, ImageTag, createBuildParametersFromCliOptions } from '@ga
  * (aws, k8s, local-docker, local-system/local, gcp-cloud-run, azure-aci,
  * github-actions, gitlab-ci, remote-powershell, ansible, ...) and runs the
  * full build/test workflow (setupWorkflow -> workflow -> cleanupWorkflow).
+ *
+ * The orchestrator package is imported only when this command executes (and
+ * its options register lazily through PluginRegistry), so unrelated CLI
+ * commands do not load its provider SDKs.
  */
 export class UnityOrchestrateCommand extends CommandBase implements CommandInterface {
   public async execute(options: YargsArguments): Promise<boolean> {
+    const { Orchestrator, ImageTag, createBuildParametersFromCliOptions } = await import(
+      '@game-ci/orchestrator/cli-plugin'
+    );
     const buildParameters = createBuildParametersFromCliOptions(options);
     const baseImage = new ImageTag(buildParameters);
 

@@ -107,6 +107,9 @@ export interface OrchestratorConfig {
   // Orchestrator Metadata
   orchestratorBranch?: string;
   orchestratorRepoName?: string;
+  builderUrl?: string;
+  cliBuildRelease?: string;
+  cliBuildCommit?: string;
   orchestratorDebug: boolean;
   logId?: string;
   constantGarbageCollection?: boolean;

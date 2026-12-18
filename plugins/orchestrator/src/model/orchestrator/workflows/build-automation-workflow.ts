@@ -499,9 +499,15 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
 
     const builderPath = isContainerized
       ? OrchestratorFolders.ToLinuxFolder(
-          path.join(OrchestratorFolders.builderPathAbsolute, 'dist', `index.js`),
+          path.join(
+            OrchestratorFolders.builderPathAbsolute,
+            ...(OrchestratorFolders.useDownloadedBuilder ? ['game-ci'] : ['dist', 'index.js']),
+          ),
         )
       : OrchestratorFolders.ToLinuxFolder(path.join(process.cwd(), 'dist', `index.js`));
+    const builderCommand = isContainerized
+      ? OrchestratorFolders.builderCommand(OrchestratorFolders.builderPathAbsolute)
+      : `node ${builderPath}`;
 
     // prettier-ignore
     return `echo "orchestrator build workflow starting"
@@ -527,28 +533,37 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
       }
       ${isContainerized ? 'df -H /data/' : '# skipping df on /data in non-container provider'}
       export LOG_FILE=${isContainerized ? '/home/job-log.txt' : '$(pwd)/temp/job-log.txt'}
-      ${BuildAutomationWorkflow.setupCommands(builderPath, isContainerized)}
+      ${BuildAutomationWorkflow.setupCommands(builderPath, builderCommand, isContainerized)}
       ${setupHooks.filter((x) => x.hook.includes(`after`)).map((x) => x.commands) || ' '}
       ${buildHooks.filter((x) => x.hook.includes(`before`)).map((x) => x.commands) || ' '}
-      ${BuildAutomationWorkflow.BuildCommands(builderPath, isContainerized, isBareLocalProvider)}
+      ${BuildAutomationWorkflow.BuildCommands(builderPath, builderCommand, isContainerized, isBareLocalProvider)}
       ${buildHooks.filter((x) => x.hook.includes(`after`)).map((x) => x.commands) || ' '}`;
   }
 
-  private static setupCommands(builderPath: string, isContainerized: boolean) {
+  private static setupCommands(
+    builderPath: string,
+    builderCommand: string,
+    isContainerized: boolean,
+  ) {
+    const useDownloadedBuilder = OrchestratorFolders.useDownloadedBuilder;
     // prettier-ignore
     const commands = `mkdir -p ${OrchestratorFolders.ToLinuxFolder(
       OrchestratorFolders.builderPathAbsolute,
     )}
 ${OrchestratorFolders.gitAuthConfigScript}
-${OrchestratorFolders.cloneBuilderScript(OrchestratorFolders.ToLinuxFolder(OrchestratorFolders.builderPathAbsolute))}
+${OrchestratorFolders.builderSetupScript(OrchestratorFolders.ToLinuxFolder(OrchestratorFolders.builderPathAbsolute))}
 chmod +x ${builderPath}`;
 
     if (isContainerized) {
+      const marker = OrchestratorFolders.ToLinuxFolder(
+        path.join(
+          OrchestratorFolders.builderPathAbsolute,
+          useDownloadedBuilder ? 'game-ci' : '.git',
+        ),
+      );
       const cloneBuilderCommands = `if [ -e "${OrchestratorFolders.ToLinuxFolder(
         OrchestratorFolders.uniqueOrchestratorJobFolderAbsolute,
-      )}" ] && [ -e "${OrchestratorFolders.ToLinuxFolder(
-        path.join(OrchestratorFolders.builderPathAbsolute, `.git`),
-      )}" ] ; then echo "Builder Already Exists!" && (command -v tree > /dev/null 2>&1 && tree ${
+      )}" ] && [ -e "${marker}" ] ; then echo "Builder Already Exists!" && (command -v tree > /dev/null 2>&1 && tree ${
         OrchestratorFolders.builderPathAbsolute
       } || ls -la ${OrchestratorFolders.builderPathAbsolute}); else ${commands} ; fi`;
 
@@ -559,7 +574,7 @@ echo "log start" >> /home/job-log.txt
 echo "CACHE_KEY=$CACHE_KEY"
 ${
   Orchestrator.buildParameters.providerStrategy !== 'local-docker'
-    ? `node ${builderPath} remote-cli-pre-build`
+    ? `${builderCommand} remote-cli-pre-build`
     : `# skipping remote-cli-pre-build in local-docker`
 }`;
     }
@@ -573,11 +588,13 @@ echo "CACHE_KEY=$CACHE_KEY"`;
 
   private static BuildCommands(
     builderPath: string,
+    builderCommand: string,
     isContainerized: boolean,
     isBareLocalProvider = false,
   ) {
     // On a host build the game-ci CLI that started it serves the remote-cli
-    // commands; containers run the bundle from their clone of game-ci/cli.
+    // commands; containers run either the downloaded release/edge binary or
+    // (for source checkouts) the bundle from their clone of game-ci/cli.
     const hostCli = process.env.GAME_CI_CLI_COMMAND || `node ${builderPath}`;
     const distFolder = path.join(OrchestratorFolders.builderPathAbsolute, 'dist');
     const ubuntuPlatformsFolder = path.join(
@@ -626,7 +643,7 @@ echo "CACHE_KEY=$CACHE_KEY"`;
     if ! command -v yarn > /dev/null 2>&1; then printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/yarn && chmod +x /usr/local/bin/yarn; fi
     ${Orchestrator.buildParameters.cacheSaveOnFailure ? CacheCheckpointService.generateFailureTrapScript('/data/cache/$CACHE_KEY', Orchestrator.buildParameters.cacheSaveOnFailureFilter) : ''}
     # Pipe entrypoint.sh output through log stream to capture Unity build output (including "Build succeeded")
-    { echo "game ci start"; echo "game ci start" >> /home/job-log.txt; echo "CACHE_KEY=$CACHE_KEY"; echo "$CACHE_KEY"; if [ -n "$LOCKED_WORKSPACE" ]; then echo "Retained Workspace: true"; fi; if [ -n "$LOCKED_WORKSPACE" ] && [ -d "$GITHUB_WORKSPACE/.git" ]; then echo "Retained Workspace Already Exists!"; fi; /entrypoint.sh; } | node ${builderPath} remote-cli-log-stream --logFile /home/job-log.txt
+    { echo "game ci start"; echo "game ci start" >> /home/job-log.txt; echo "CACHE_KEY=$CACHE_KEY"; echo "$CACHE_KEY"; if [ -n "$LOCKED_WORKSPACE" ]; then echo "Retained Workspace: true"; fi; if [ -n "$LOCKED_WORKSPACE" ] && [ -d "$GITHUB_WORKSPACE/.git" ]; then echo "Retained Workspace Already Exists!"; fi; /entrypoint.sh; } | ${builderCommand} remote-cli-log-stream --logFile /home/job-log.txt
     ${BuildAutomationWorkflow.engineCacheCommands()}
     # Ensure cache directories exist for post-build and S3 upload hooks.
     # Do NOT create empty placeholder tars — they waste S3 storage and on next
@@ -643,7 +660,7 @@ echo "CACHE_KEY=$CACHE_KEY"`;
       # Use tee to write to both stdout and log file, ensuring output is captured
       # For K8s, kubectl logs reads from stdout, so we need stdout
       # For local-docker, the log file is read directly
-      node ${builderPath} remote-cli-post-build 2>&1 | tee -a /home/job-log.txt || echo "Post-build command completed with warnings" | tee -a /home/job-log.txt
+      ${builderCommand} remote-cli-post-build 2>&1 | tee -a /home/job-log.txt || echo "Post-build command completed with warnings" | tee -a /home/job-log.txt
     else
       # Builder doesn't exist, skip post-build (shouldn't happen, but handle gracefully)
       echo "Builder path not found, skipping post-build" | tee -a /home/job-log.txt
@@ -673,13 +690,13 @@ echo "CACHE_KEY=$CACHE_KEY"`;
     cp -r "${OrchestratorFolders.ToLinuxFolder(path.join(ubuntuPlatformsFolder, 'steps'))}" "/steps"
     chmod -R +x "/entrypoint.sh"
     chmod -R +x "/steps"
-    { echo "game ci start"; echo "game ci start" >> /home/job-log.txt; echo "CACHE_KEY=$CACHE_KEY"; echo "$CACHE_KEY"; if [ -n "$LOCKED_WORKSPACE" ]; then echo "Retained Workspace: true"; fi; if [ -n "$LOCKED_WORKSPACE" ] && [ -d "$GITHUB_WORKSPACE/.git" ]; then echo "Retained Workspace Already Exists!"; fi; /entrypoint.sh; } | node ${builderPath} remote-cli-log-stream --logFile /home/job-log.txt
+    { echo "game ci start"; echo "game ci start" >> /home/job-log.txt; echo "CACHE_KEY=$CACHE_KEY"; echo "$CACHE_KEY"; if [ -n "$LOCKED_WORKSPACE" ]; then echo "Retained Workspace: true"; fi; if [ -n "$LOCKED_WORKSPACE" ] && [ -d "$GITHUB_WORKSPACE/.git" ]; then echo "Retained Workspace Already Exists!"; fi; /entrypoint.sh; } | ${builderCommand} remote-cli-log-stream --logFile /home/job-log.txt
     # Run post-build and capture output to both stdout (for kubectl logs) and log file
     # Note: Post-build may clean up the builder directory, so write output directly
     set +e
     if [ -f "${builderPath}" ]; then
       # Use tee to write to both stdout and log file for K8s kubectl logs
-      node ${builderPath} remote-cli-post-build 2>&1 | tee -a /home/job-log.txt || echo "Post-build command completed with warnings" | tee -a /home/job-log.txt
+      ${builderCommand} remote-cli-post-build 2>&1 | tee -a /home/job-log.txt || echo "Post-build command completed with warnings" | tee -a /home/job-log.txt
     else
       echo "Builder path not found, skipping post-build" | tee -a /home/job-log.txt
     fi

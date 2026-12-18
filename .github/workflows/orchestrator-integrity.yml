@@ -100,6 +100,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - name: Prepare CLI platform assets for local provider tests
         run: |
+          (cd "$GITHUB_WORKSPACE" && bun run build:assets)
           bun ../../scripts/extract-embedded-assets.mjs "$RUNNER_TEMP/game-ci-cli-assets"
           echo "GAME_CI_CLI_DIST_PATH=$RUNNER_TEMP/game-ci-cli-assets" >> "$GITHUB_ENV"
           # Host builds hand the remote-cli commands back to the game-ci CLI; nothing
@@ -559,6 +560,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - name: Prepare CLI platform assets for local provider tests
         run: |
+          (cd "$GITHUB_WORKSPACE" && bun run build:assets)
           bun ../../scripts/extract-embedded-assets.mjs "$RUNNER_TEMP/game-ci-cli-assets"
           echo "GAME_CI_CLI_DIST_PATH=$RUNNER_TEMP/game-ci-cli-assets" >> "$GITHUB_ENV"
           # Host builds hand the remote-cli commands back to the game-ci CLI; nothing
@@ -923,6 +925,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - name: Prepare CLI platform assets for local provider tests
         run: |
+          (cd "$GITHUB_WORKSPACE" && bun run build:assets)
           bun ../../scripts/extract-embedded-assets.mjs "$RUNNER_TEMP/game-ci-cli-assets"
           echo "GAME_CI_CLI_DIST_PATH=$RUNNER_TEMP/game-ci-cli-assets" >> "$GITHUB_ENV"
           # Host builds hand the remote-cli commands back to the game-ci CLI; nothing
@@ -1285,6 +1288,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - name: Prepare CLI platform assets for local provider tests
         run: |
+          (cd "$GITHUB_WORKSPACE" && bun run build:assets)
           bun ../../scripts/extract-embedded-assets.mjs "$RUNNER_TEMP/game-ci-cli-assets"
           echo "GAME_CI_CLI_DIST_PATH=$RUNNER_TEMP/game-ci-cli-assets" >> "$GITHUB_ENV"
           # Host builds hand the remote-cli commands back to the game-ci CLI; nothing
@@ -1443,6 +1447,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - name: Prepare CLI platform assets for local provider tests
         run: |
+          (cd "$GITHUB_WORKSPACE" && bun run build:assets)
           bun ../../scripts/extract-embedded-assets.mjs "$RUNNER_TEMP/game-ci-cli-assets"
           echo "GAME_CI_CLI_DIST_PATH=$RUNNER_TEMP/game-ci-cli-assets" >> "$GITHUB_ENV"
           # Host builds hand the remote-cli commands back to the game-ci CLI; nothing
