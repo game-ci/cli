@@ -159,6 +159,9 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Generate embedded assets
+        run: bun run build:assets
+
       # GATING is false so the cell asserts nothing about itself: the control is
       # the baseline, not a claim, and `report` is what turns its verdict into a
       # conclusion.

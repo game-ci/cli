@@ -18,6 +18,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
+      - name: Generate embedded assets
+        run: bun run build:assets
       - uses: CompeyDev/setup-rokit@v0.1.2
         with:
           path: test-projects/roblox-minimal
