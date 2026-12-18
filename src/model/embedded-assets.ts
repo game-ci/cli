@@ -1,11 +1,25 @@
 import { gunzipSync } from 'node:zlib';
 import { fsSync as fs, path, process } from '../dependencies.ts';
-import {
-  EMBEDDED_ASSETS_GZIP_BASE64,
-  EMBEDDED_ASSETS_HASH,
-  EMBEDDED_ASSETS_INDEX,
-  EMBEDDED_ASSETS_SIZE,
-} from '../generated/embedded-assets.ts';
+
+interface EmbeddedAssetsModule {
+  EMBEDDED_ASSETS_GZIP_BASE64: string;
+  EMBEDDED_ASSETS_HASH: string;
+  EMBEDDED_ASSETS_INDEX: { p: string; o: number; l: number; x?: 1 }[];
+  EMBEDDED_ASSETS_SIZE: number;
+}
+
+let embeddedAssetsModule: EmbeddedAssetsModule | undefined;
+
+/**
+ * Loaded on demand: a source checkout uses dist/ directly and never needs
+ * the generated module, while `bun build --compile` bundles this require so
+ * the compiled binary carries the assets.
+ */
+function embedded(): EmbeddedAssetsModule {
+  embeddedAssetsModule ??= require('../generated/embedded-assets.ts') as EmbeddedAssetsModule;
+
+  return embeddedAssetsModule;
+}
 
 /**
  * The compiled binary cannot mount its own assets into Docker: `bun
@@ -29,7 +43,7 @@ export class EmbeddedAssets {
   }
 
   static targetDir(): string {
-    return path.join(EmbeddedAssets.cacheRoot(), EMBEDDED_ASSETS_HASH);
+    return path.join(EmbeddedAssets.cacheRoot(), embedded().EMBEDDED_ASSETS_HASH);
   }
 
   /**
@@ -41,11 +55,12 @@ export class EmbeddedAssets {
   }
 
   private static decode(): Buffer {
-    const blob = gunzipSync(Buffer.from(EMBEDDED_ASSETS_GZIP_BASE64, 'base64'));
+    const assets = embedded();
+    const blob = gunzipSync(Buffer.from(assets.EMBEDDED_ASSETS_GZIP_BASE64, 'base64'));
 
-    if (blob.length !== EMBEDDED_ASSETS_SIZE) {
+    if (blob.length !== assets.EMBEDDED_ASSETS_SIZE) {
       throw new Error(
-        `Embedded assets are corrupt: expected ${EMBEDDED_ASSETS_SIZE} bytes, decompressed ${blob.length}.`,
+        `Embedded assets are corrupt: expected ${assets.EMBEDDED_ASSETS_SIZE} bytes, decompressed ${blob.length}.`,
       );
     }
 
@@ -60,11 +75,12 @@ export class EmbeddedAssets {
    * directory already there.
    */
   private static extractTo(dir: string): void {
+    const assets = embedded();
     const blob = EmbeddedAssets.decode();
     const staging = `${dir}.tmp-${process.pid}-${Date.now()}`;
 
     try {
-      for (const entry of EMBEDDED_ASSETS_INDEX) {
+      for (const entry of assets.EMBEDDED_ASSETS_INDEX) {
         const destination = path.join(staging, ...entry.p.split('/'));
         fs.mkdirSync(path.dirname(destination), { recursive: true });
         fs.writeFileSync(destination, blob.subarray(entry.o, entry.o + entry.l), {
@@ -72,7 +88,7 @@ export class EmbeddedAssets {
         });
       }
 
-      fs.writeFileSync(EmbeddedAssets.markerPath(staging), `${EMBEDDED_ASSETS_HASH}\n`);
+      fs.writeFileSync(EmbeddedAssets.markerPath(staging), `${assets.EMBEDDED_ASSETS_HASH}\n`);
 
       try {
         fs.renameSync(staging, dir);
