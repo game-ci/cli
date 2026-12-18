@@ -10,6 +10,7 @@ import {
   sweepAbandonedLeftovers,
 } from './move-directory';
 import { getEngine } from '../../../engine';
+import { CacheRestoreResult, toCacheError } from './cache-backend';
 
 export type LocalCacheMode = 'tar' | 'move-directory' | 'copy-directory';
 
@@ -204,11 +205,36 @@ export class LocalCacheService {
     folder: string,
     options: LocalCacheRestoreOptions = {},
   ): Promise<boolean> {
+    const result = await LocalCacheService.restoreCacheFolderResult(
+      projectPath,
+      cacheRoot,
+      cacheKey,
+      folder,
+      options,
+    );
+
+    return result.status === 'hit';
+  }
+
+  /**
+   * Restore one cache folder, distinguishing an absent entry (`miss`) from an
+   * entry that exists but could not be transferred/validated (`failed`).
+   * Tries `fallbackKeys` after the exact key; a failed candidate does not stop
+   * a later fallback key from being tried.
+   */
+  static async restoreCacheFolderResult(
+    projectPath: string,
+    cacheRoot: string,
+    cacheKey: string,
+    folder: string,
+    options: LocalCacheRestoreOptions = {},
+  ): Promise<CacheRestoreResult> {
     const restoreMode: LocalCacheMode = options.restoreMode ?? 'move-directory';
     const candidates = [
       cacheKey,
       ...(options.fallbackKeys || []).filter((key) => key !== cacheKey),
     ];
+    let lastFailure: CacheRestoreResult | undefined;
 
     for (const candidateKey of candidates) {
       const isFallback = candidateKey !== cacheKey;
@@ -219,24 +245,27 @@ export class LocalCacheService {
           isFallback && restoreMode === 'move-directory' ? 'copy-directory' : restoreMode,
       };
 
-      if (
-        await LocalCacheService.restoreCacheFolderCandidate(
-          projectPath,
-          cacheRoot,
-          candidateKey,
-          folder,
-          candidateOptions,
-        )
-      ) {
+      const result = await LocalCacheService.restoreCacheFolderCandidate(
+        projectPath,
+        cacheRoot,
+        candidateKey,
+        folder,
+        candidateOptions,
+      );
+
+      if (result.status === 'hit') {
         if (isFallback) {
           LocalCacheService.clearProfileDependentArtifacts(projectPath, folder);
         }
 
-        return true;
+        return result;
+      }
+      if (result.status === 'failed') {
+        lastFailure = result;
       }
     }
 
-    return false;
+    return lastFailure ?? { status: 'miss', key: cacheKey, folder };
   }
 
   private static async restoreCacheFolderCandidate(
@@ -245,30 +274,36 @@ export class LocalCacheService {
     cacheKey: string,
     folder: string,
     options: LocalCacheRestoreOptions = {},
-  ): Promise<boolean> {
+  ): Promise<CacheRestoreResult> {
     const cachePath = path.join(cacheRoot, cacheKey, folder);
 
     try {
       if (!fs.existsSync(cachePath)) {
         OrchestratorLogger.log(`[LocalCache] ${folder} cache miss: ${cachePath}`);
 
-        return false;
+        return { status: 'miss', key: cacheKey, folder, reason: `cache miss: ${cachePath}` };
       }
 
       // move-directory is the default mode (O(1) rename); tar is opt-in for cases that
       // need it (e.g. distributing cache entries via the rclone/S3 built-in container hooks).
       if (options.restoreMode !== 'tar') {
-        return LocalCacheService.restoreDirectoryCache(projectPath, cachePath, folder, {
-          ...options,
-          restoreMode: options.restoreMode ?? 'move-directory',
-        });
+        return LocalCacheService.restoreDirectoryCache(
+          projectPath,
+          cachePath,
+          folder,
+          {
+            ...options,
+            restoreMode: options.restoreMode ?? 'move-directory',
+          },
+          cacheKey,
+        );
       }
 
       const files = fs.readdirSync(cachePath).filter((f) => f.endsWith('.tar'));
       if (files.length === 0) {
         OrchestratorLogger.log(`[LocalCache] ${folder} cache miss (no tar files): ${cachePath}`);
 
-        return false;
+        return { status: 'miss', key: cacheKey, folder, reason: 'no tar files in cache entry' };
       }
 
       // Find the latest tar file by modification time
@@ -300,18 +335,23 @@ export class LocalCacheService {
         );
         fs.rmSync(dest, { recursive: true, force: true });
 
-        return false;
+        return {
+          status: 'failed',
+          key: cacheKey,
+          folder,
+          error: new Error(`${folder} restored from ${tarPath} is incomplete`),
+        };
       }
 
       OrchestratorLogger.log(`[LocalCache] ${folder} cache restored successfully`);
 
-      return true;
+      return { status: 'hit', key: cacheKey, folder, source: tarPath };
     } catch (error: any) {
       OrchestratorLogger.logWarning(
         `[LocalCache] ${folder} cache restore failed: ${error.message}`,
       );
 
-      return false;
+      return { status: 'failed', key: cacheKey, folder, error: toCacheError(error) };
     }
   }
 
@@ -322,91 +362,108 @@ export class LocalCacheService {
     folder: string,
     options: LocalCacheSaveOptions = {},
   ): Promise<void> {
-    const folderPath = path.join(projectPath, folder);
-
     try {
-      if (options.skipOnCorruptionEvidence) {
-        OrchestratorLogger.logWarning(
-          `[LocalCache] ${folder} save skipped: corruption-specific failure evidence found ` +
-            `(unconditional block, regardless of import completion)`,
-        );
-
-        return;
-      }
-
-      if (options.skipOnCrashEvidence && !options.diagnostics?.importCompleted) {
-        OrchestratorLogger.logWarning(
-          `[LocalCache] ${folder} save skipped: build/test failed before asset import completed` +
-            `${options.diagnostics?.crashEvidenceFound ? ' (crash evidence found)' : ''}`,
-        );
-
-        return;
-      }
-
-      if (!fs.existsSync(folderPath)) {
-        OrchestratorLogger.log(`[LocalCache] ${folder} folder does not exist, skipping save`);
-
-        return;
-      }
-
-      const entries = fs.readdirSync(folderPath);
-      if (entries.length === 0) {
-        OrchestratorLogger.log(`[LocalCache] ${folder} folder is empty, skipping save`);
-
-        return;
-      }
-
-      if (!LocalCacheService.isCacheFolderComplete(folderPath, folder)) {
-        OrchestratorLogger.logWarning(`[LocalCache] ${folder} folder is incomplete, skipping save`);
-
-        return;
-      }
-
-      // LFS pointer poisoning detection: skip save if unhydrated LFS pointers found
-      if (options.skipOnLfsPointerPoisoning) {
-        const poisonedFiles = LocalCacheService.detectLfsPointerPoisoning(projectPath);
-        if (poisonedFiles.length > 0) {
-          OrchestratorLogger.logWarning(
-            `[LocalCache] ${folder} cache save SKIPPED: ${poisonedFiles.length} LFS pointer file(s) detected. ` +
-              `Saving this cache would poison future restores.`,
-          );
-
-          return;
-        }
-      }
-
-      const cachePath = path.join(cacheRoot, cacheKey, folder);
-      fs.mkdirSync(cachePath, { recursive: true });
-
-      // move-directory is the default mode (O(1) rename); tar is opt-in for cases that
-      // need it (e.g. distributing cache entries via the rclone/S3 built-in container hooks).
-      if (options.saveMode !== 'tar') {
-        const directorySaveMode: 'move-directory' | 'copy-directory' =
-          options.saveMode === 'copy-directory' ? 'copy-directory' : 'move-directory';
-        LocalCacheService.saveDirectoryCache(
-          folderPath,
-          cachePath,
-          directorySaveMode,
-          options.backgroundSave,
-        );
-
-        return;
-      }
-
-      const timestamp = Date.now();
-      const prefix = folder.replace(/[^a-zA-Z0-9]/g, '-').toLowerCase();
-      const tarName = `${prefix}-${timestamp}.tar`;
-      const tarPath = path.join(cachePath, tarName);
-
-      OrchestratorLogger.log(`[LocalCache] Saving ${folder} cache to ${tarPath}`);
-      await OrchestratorSystem.Run(`tar -cf "${tarPath}" -C "${projectPath}" "${folder}"`, true);
-      OrchestratorLogger.log(`[LocalCache] ${folder} cache saved successfully`);
-
-      // Clean up old entries - keep latest N (default 2)
-      await LocalCacheService.cleanupOldEntries(cachePath, options.maxCacheEntries ?? 2);
+      await LocalCacheService.publishCacheFolder(projectPath, cacheRoot, cacheKey, folder, options);
     } catch (error: any) {
       OrchestratorLogger.logWarning(`[LocalCache] ${folder} cache save failed: ${error.message}`);
     }
+  }
+
+  /**
+   * Publish one cache folder into the local cache root under
+   * `<cacheRoot>/<cacheKey>/<folder>`, preserving LocalCacheService's layout.
+   * Rejects when an actual save/transfer fails; skips (resolves) for the same
+   * intentional no-op cases as saveEngineCache (missing/empty/incomplete
+   * source, skip-on-crash/corruption, LFS pointer poisoning).
+   */
+  static async publishCacheFolder(
+    projectPath: string,
+    cacheRoot: string,
+    cacheKey: string,
+    folder: string,
+    options: LocalCacheSaveOptions = {},
+  ): Promise<void> {
+    const folderPath = path.join(projectPath, folder);
+
+    if (options.skipOnCorruptionEvidence) {
+      OrchestratorLogger.logWarning(
+        `[LocalCache] ${folder} save skipped: corruption-specific failure evidence found ` +
+          `(unconditional block, regardless of import completion)`,
+      );
+
+      return;
+    }
+
+    if (options.skipOnCrashEvidence && !options.diagnostics?.importCompleted) {
+      OrchestratorLogger.logWarning(
+        `[LocalCache] ${folder} save skipped: build/test failed before asset import completed` +
+          `${options.diagnostics?.crashEvidenceFound ? ' (crash evidence found)' : ''}`,
+      );
+
+      return;
+    }
+
+    if (!fs.existsSync(folderPath)) {
+      OrchestratorLogger.log(`[LocalCache] ${folder} folder does not exist, skipping save`);
+
+      return;
+    }
+
+    const entries = fs.readdirSync(folderPath);
+    if (entries.length === 0) {
+      OrchestratorLogger.log(`[LocalCache] ${folder} folder is empty, skipping save`);
+
+      return;
+    }
+
+    if (!LocalCacheService.isCacheFolderComplete(folderPath, folder)) {
+      OrchestratorLogger.logWarning(`[LocalCache] ${folder} folder is incomplete, skipping save`);
+
+      return;
+    }
+
+    // LFS pointer poisoning detection: skip save if unhydrated LFS pointers found
+    if (options.skipOnLfsPointerPoisoning) {
+      const poisonedFiles = LocalCacheService.detectLfsPointerPoisoning(projectPath);
+      if (poisonedFiles.length > 0) {
+        OrchestratorLogger.logWarning(
+          `[LocalCache] ${folder} cache save SKIPPED: ${poisonedFiles.length} LFS pointer file(s) detected. ` +
+            `Saving this cache would poison future restores.`,
+        );
+
+        return;
+      }
+    }
+
+    const cachePath = path.join(cacheRoot, cacheKey, folder);
+    fs.mkdirSync(cachePath, { recursive: true });
+
+    // move-directory is the default mode (O(1) rename); tar is opt-in for cases that
+    // need it (e.g. distributing cache entries via the rclone/S3 built-in container hooks).
+    if (options.saveMode !== 'tar') {
+      const directorySaveMode: 'move-directory' | 'copy-directory' =
+        options.saveMode === 'copy-directory' ? 'copy-directory' : 'move-directory';
+      LocalCacheService.saveDirectoryCache(
+        folderPath,
+        cachePath,
+        directorySaveMode,
+        options.backgroundSave,
+      );
+
+      return;
+    }
+
+    const timestamp = Date.now();
+    const prefix = folder.replace(/[^a-zA-Z0-9]/g, '-').toLowerCase();
+    const tarName = `${prefix}-${timestamp}.tar`;
+    const tarPath = path.join(cachePath, tarName);
+
+    OrchestratorLogger.log(`[LocalCache] Saving ${folder} cache to ${tarPath}`);
+    await OrchestratorSystem.Run(`tar -cf "${tarPath}" -C "${projectPath}" "${folder}"`, true);
+    OrchestratorLogger.log(`[LocalCache] ${folder} cache saved successfully`);
+
+    // Clean up old entries - keep latest N (default 2)
+    await LocalCacheService.cleanupOldEntries(cachePath, options.maxCacheEntries ?? 2);
   }
 
   private static restoreDirectoryCache(
@@ -414,7 +471,8 @@ export class LocalCacheService {
     cachePath: string,
     folder: string,
     options: LocalCacheRestoreOptions,
-  ): boolean {
+    cacheKey = path.basename(path.dirname(cachePath)),
+  ): CacheRestoreResult {
     const dest = path.join(projectPath, folder);
 
     // Wait if a background save is still writing to this cache path
@@ -426,7 +484,12 @@ export class LocalCacheService {
           `[LocalCache] ${folder} directory cache miss or incomplete: ${cachePath}`,
         );
 
-        return false;
+        return {
+          status: 'miss',
+          key: cacheKey,
+          folder,
+          reason: 'directory cache miss or incomplete',
+        };
       }
 
       const entries = fs.readdirSync(cachePath);
@@ -435,10 +498,22 @@ export class LocalCacheService {
           `[LocalCache] ${folder} cache at ${cachePath} contains tar archives; use cacheMode=tar to restore it`,
         );
 
-        return false;
+        return {
+          status: 'miss',
+          key: cacheKey,
+          folder,
+          reason: 'cache entry contains tar archives; use cacheMode=tar to restore it',
+        };
       }
 
-      if (!LocalCacheService.clearDirectory(dest)) return false;
+      if (!LocalCacheService.clearDirectory(dest)) {
+        return {
+          status: 'failed',
+          key: cacheKey,
+          folder,
+          error: new Error(`could not replace the existing destination at ${dest}`),
+        };
+      }
 
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       if (options.restoreMode === 'copy-directory') {
@@ -456,7 +531,12 @@ export class LocalCacheService {
         );
         fs.rmSync(dest, { recursive: true, force: true });
 
-        return false;
+        return {
+          status: 'failed',
+          key: cacheKey,
+          folder,
+          error: new Error(`${folder} directory cache restored incomplete`),
+        };
       }
 
       // Cross-runner path repair: fix stale workspace paths in cached metadata files.
@@ -466,13 +546,13 @@ export class LocalCacheService {
 
       OrchestratorLogger.log(`[LocalCache] ${folder} directory cache restored successfully`);
 
-      return true;
+      return { status: 'hit', key: cacheKey, folder, source: cachePath };
     } catch (error: any) {
       OrchestratorLogger.logWarning(
         `[LocalCache] ${folder} directory cache restore failed: ${error.message}`,
       );
 
-      return false;
+      return { status: 'failed', key: cacheKey, folder, error: toCacheError(error) };
     }
   }
 

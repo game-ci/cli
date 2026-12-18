@@ -92,6 +92,9 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Generate embedded assets
+        run: bun run build:assets
+
       - name: Test Unity engine detection
         run: |
           bun -e "
@@ -201,10 +204,8 @@ jobs:
       - name: Build the shipped binary
         run: |
           mkdir -p /tmp/shipped-cli
-          # Deliberately does not regenerate the embedded assets: tests.yml
-          # already fails the PR if the committed copy has drifted from dist/,
-          # and compiling from exactly what is committed is what a release
-          # does too.
+          # The embedded assets were generated from this checkout above, the
+          # same way build-cli.yml does before compiling a release.
           bun build src/index.ts --compile --outfile /tmp/shipped-cli/game-ci
 
       - name: Run the stub build through the shipped binary (no sibling dist/)
@@ -285,6 +286,9 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      - name: Generate embedded assets
+        run: bun run build:assets
 
       # Same stub shape as unity-build's above, with two differences: it fails
       # the way the incident failed, and it puts each half on the stream reality
@@ -448,6 +452,9 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Generate embedded assets
+        run: bun run build:assets
+
       - name: Test Godot engine detection
         run: |
           bun -e "
@@ -511,6 +518,9 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      - name: Generate embedded assets
+        run: bun run build:assets
 
       - name: Test Unreal engine detection
         run: |
@@ -600,6 +610,9 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Generate embedded assets
+        run: bun run build:assets
+
       - name: Pull and verify Unreal Engine container
         run: |
           UE_IMAGE="${{ github.event.inputs.unreal-image }}"
@@ -625,6 +638,9 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      - name: Generate embedded assets
+        run: bun run build:assets
 
       - name: Test CLI plugin system can load executable plugin
         run: |

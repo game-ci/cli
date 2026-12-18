@@ -20,10 +20,10 @@
   "main": "src/index.ts",
   "scripts": {
     "start": "bun run src/index.ts",
-    "build": "bun build src/index.ts --outdir dist --target node --conditions bun",
+    "build": "node scripts/generate-embedded-assets.mjs && bun build src/index.ts --outdir dist --target node --conditions bun",
     "build:assets": "node scripts/generate-embedded-assets.mjs",
     "build:binary": "bun run build:assets && bun build src/index.ts --compile --outfile game-ci",
-    "test": "bun test ./src ./scripts",
+    "test": "node scripts/generate-embedded-assets.mjs && bun test ./src ./scripts",
     "verify": "bun scripts/verify.ts",
     "lint": "bun scripts/import-boundaries.ts"
   },

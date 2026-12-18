@@ -16,6 +16,11 @@ provider implements. Plugins reach the registry three ways:
 3. **Runtime, out-of-process** — `--plugin executable:/path/to/bin`, over the
    CLI provider protocol.
 
+A built-in can be deferred with `PluginRegistry.registerLazy`: the package is
+imported only when a command or option set matching its hints is used, so
+unrelated invocations (`--help`, `build`, `test`, ...) do not load its
+dependencies. The orchestrator's provider SDKs are registered this way.
+
 ## Dependency direction
 
 The app owns command dispatch and plugin discovery. The CLI app lives in
@@ -50,6 +55,21 @@ and plugins.
 
 The check reads type-only, dynamic and `require` imports too. Each workspace's
 kind comes from its folder: `apps/`, `plugins/` or `packages/`.
+
+### Classification: folder first, `bin` is not a kind
+
+A workspace's kind is decided by where it lives, not by what it ships. Having
+a `bin` entry does not turn a plugin into an app: running standalone and being
+loaded into the host are two consumption modes of the same package, not
+mutually exclusive roles. `@game-ci/orchestrator` is therefore a plugin that
+also ships a `bin`; it may import its own files and `packages/*`, but it still
+may not import `src/` or another plugin. Code it needs to share with the CLI
+app (or with another plugin) moves to `packages/`, not across the boundary.
+
+A package under `plugins/` that exposes no plugin export yet, such as the
+library-style `plugins/unity`, is likewise classified by its folder and
+follows the same rules. The rules are about the direction of dependencies, not
+about whether a package has an executable entry point.
 
 ## Known gap: the contract is duck-typed, not shared
 

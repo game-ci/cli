@@ -25,14 +25,14 @@ git config --global advice.detachedHead false
 git config --global filter.lfs.smudge "git-lfs smudge --skip -- %f"
 git config --global filter.lfs.process "git-lfs filter-process --skip"
 ${OrchestratorFolders.gitAuthConfigScript}
-${OrchestratorFolders.cloneBuilderScript('/builder')}
+${OrchestratorFolders.builderSetupScript('/builder')}
 git clone -q -b ${Orchestrator.buildParameters.branch} ${OrchestratorFolders.targetBuildRepoUrl} /repo
 cd /repo
 curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
 unzip awscliv2.zip
 ./aws/install
 aws --version
-node /builder/dist/index.js remote-cli-async-workflow`,
+${OrchestratorFolders.builderCommand('/builder')} remote-cli-async-workflow`,
       `/${OrchestratorFolders.buildVolumeFolder}`,
       `/${OrchestratorFolders.buildVolumeFolder}/`,
       [...environmentVariables, asyncEnvironmentVariable],

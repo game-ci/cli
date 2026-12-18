@@ -650,7 +650,12 @@ inputs:
 
   # ─── Orchestrator metadata ─────────────────────────────────────────
   orchestratorRepoName:
-    default: 'game-ci/unity-builder'
+    description: 'GitHub repo (owner/name) whose releases provide the remote builder binary, or whose branch is cloned for a source checkout'
+    default: 'game-ci/cli'
+    required: false
+  builderUrl:
+    description: 'URL of a game-ci CLI release archive to run inside remote build containers; overrides the release download derived from orchestratorRepoName'
+    default: ''
     required: false
   cloneDepth:
     default: '50'
@@ -941,6 +946,7 @@ runs:
         INPUT_SYNCREVERTAFTER: ${{ inputs.syncRevertAfter }}
         INPUT_SYNCSTATEPATH: ${{ inputs.syncStatePath }}
         INPUT_ORCHESTRATORREPONAME: ${{ inputs.orchestratorRepoName }}
+        INPUT_BUILDERURL: ${{ inputs.builderUrl }}
         INPUT_CLONEDEPTH: ${{ inputs.cloneDepth }}
         INPUT_SECRETSOURCE: ${{ inputs.secretSource }}
         INPUT_STORAGEPROVIDER: ${{ inputs.storageProvider }}

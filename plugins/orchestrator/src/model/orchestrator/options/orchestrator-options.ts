@@ -83,7 +83,11 @@ class OrchestratorOptions {
   }
 
   static get orchestratorRepoName(): string {
-    return OrchestratorOptions.getInput('orchestratorRepoName') || 'game-ci/orchestrator';
+    return OrchestratorOptions.getInput('orchestratorRepoName') || 'game-ci/cli';
+  }
+
+  static get builderUrl(): string {
+    return OrchestratorOptions.getInput('builderUrl') || '';
   }
 
   static get cloneDepth(): string {

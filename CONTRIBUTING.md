@@ -21,8 +21,9 @@ Steps to be performed to submit a pull request:
 1. Fork the repository and create your branch from `main`.
 2. Run `bun install` in the repository root.
 3. If you've fixed a bug or added code that should be tested, add tests!
-4. If you changed anything under `dist/`, run `bun run build:assets` and `bun run build` and commit the results.
-   Embedded assets hold `dist/` as git would commit it, so line endings and exec bits match on every platform.
+4. If you changed anything under `dist/` (including platform scripts), run `bun run build` and commit the updated `dist/index.js`.
+   The embedded assets (`src/generated/embedded-assets.ts`) are generated automatically and are not committed;
+   `bun run build` and `bun run test` regenerate them from `dist/` as git would commit it, so line endings and exec bits match on every platform.
 5. Run `bun run verify`. It replays every step of the CI Tests job locally, in order, and stops at the first failure.
 6. Fill out the description, link any related issues and submit your pull request.
 
@@ -35,24 +36,24 @@ with each of them.
 
 #### Resolving conflicts in the CLI bundle
 
-Changes to platform scripts and other bundled assets can conflict in the generated
-`src/generated/embedded-assets.ts` and `dist/index.js` files. GitHub can identify
-those conflicts, but it cannot regenerate the files from the merged inputs.
+Changes to platform scripts and other bundled assets can conflict in the committed
+generated `dist/index.js`. GitHub can identify those conflicts, but it cannot
+regenerate the file from the merged inputs. (`src/generated/embedded-assets.ts` is
+regenerated automatically and no longer committed.)
 
 During a merge or rebase, resolve the hand maintained files first.
 For a conflict in `scripts/validate-platform-scripts.sh`, preserve the checks
-needed by both changes. Then regenerate the two outputs with the Bun version
+needed by both changes. Then regenerate the bundle with the Bun version
 declared in `package.json`:
 
 ```sh
-git restore --source=HEAD --staged --worktree -- src/generated/embedded-assets.ts dist/index.js
-bun run build:assets
+git restore --source=HEAD --staged --worktree -- dist/index.js
 bun run build
-git add src/generated/embedded-assets.ts dist/index.js
+git add dist/index.js
 ```
 
 Finish the merge or rebase and run CI on the resulting commit. The Linux CI
-freshness checks compare the committed outputs with a clean regeneration.
+freshness check compares the committed bundle with a clean rebuild.
 
 #### Windows users
 

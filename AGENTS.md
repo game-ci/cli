@@ -37,7 +37,8 @@ out to it. No logic belongs in them.
 - **`dist/` is committed and load-bearing.** It is not build output you can
   regenerate — it holds the platform scripts and the C# build script that get
   volume-mounted into Unity containers. `bun run build` overwrites
-  `dist/index.js` only.
+  `dist/index.js` only. `src/generated/embedded-assets.ts` is generated from
+  `dist/` by `bun run build`/`bun run test` and is not committed.
 - **Option defaults can be sentinels.** `buildMethod` must default to `''`,
   not to the built-in class name: the platform scripts only copy the built-in
   build script into the project when `BUILD_METHOD` is empty. See

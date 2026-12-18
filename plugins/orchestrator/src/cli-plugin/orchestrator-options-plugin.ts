@@ -302,15 +302,24 @@ export function configureOrchestratorOptions(yargs: any): void {
 
   // --- Git / orchestrator ---
   yargs.option('orchestratorBranch', {
-    description: 'Orchestrator repo branch',
+    description:
+      'Git branch to clone for the builder when running a source checkout (compiled CLIs download a release instead)',
     type: 'string',
     default: 'main',
   });
 
   yargs.option('orchestratorRepoName', {
-    description: 'Orchestrator GitHub repo',
+    description:
+      'GitHub repo (owner/name) whose releases provide the remote builder binary, or whose branch is cloned for a source checkout',
     type: 'string',
-    default: 'game-ci/orchestrator',
+    default: 'game-ci/cli',
+  });
+
+  yargs.option('builderUrl', {
+    description:
+      'URL of a game-ci CLI release archive to run inside remote build containers; overrides the release download derived from orchestratorRepoName',
+    type: 'string',
+    default: '',
   });
 
   yargs.option('cloneDepth', {

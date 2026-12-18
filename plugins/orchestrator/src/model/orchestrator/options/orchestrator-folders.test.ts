@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll, vi } from 'vitest';
 import { OrchestratorFolders } from './orchestrator-folders';
 
@@ -338,6 +339,139 @@ describe('OrchestratorFolders', () => {
       expect(normalize(OrchestratorFolders.cacheFolderForCacheKeyFull)).toBe(
         '/data/cache/my-cache-key',
       );
+    });
+  });
+
+  describe('remote builder download vs source clone', () => {
+    let OrchestratorMock: { buildParameters: Record<string, any> };
+    const commit = '0123456789abcdef0123456789abcdef01234567';
+
+    beforeAll(async () => {
+      OrchestratorMock = (await import('../orchestrator')).default as {
+        buildParameters: Record<string, any>;
+      };
+    });
+
+    afterEach(() => {
+      delete OrchestratorMock.buildParameters.builderUrl;
+      delete OrchestratorMock.buildParameters.cliBuildRelease;
+      delete OrchestratorMock.buildParameters.cliBuildCommit;
+      delete OrchestratorMock.buildParameters.orchestratorRepoName;
+    });
+
+    it('clones the source checkout when no build identity is present', () => {
+      expect(OrchestratorFolders.useDownloadedBuilder).toBe(false);
+      expect(OrchestratorFolders.builderCommand('/data/builder')).toBe(
+        'node "/data/builder/dist/index.js"',
+      );
+      expect(OrchestratorFolders.builderSetupScript('/data/builder')).toContain(
+        'git clone -q -b "$BRANCH"',
+      );
+    });
+
+    it('treats an explicit builderUrl as a downloaded build', () => {
+      OrchestratorMock.buildParameters.builderUrl = 'https://example.com/game-ci.tar.gz';
+      expect(OrchestratorFolders.useDownloadedBuilder).toBe(true);
+      expect(OrchestratorFolders.builderCommand('/data/builder')).toBe('"/data/builder/game-ci"');
+      expect(OrchestratorFolders.builderSetupScript('/data/builder')).toContain(
+        'https://example.com/game-ci.tar.gz',
+      );
+    });
+
+    it('downloads the per-commit edge archive for edge builds', () => {
+      OrchestratorMock.buildParameters.orchestratorRepoName = 'game-ci/cli';
+      OrchestratorMock.buildParameters.cliBuildRelease = 'edge';
+      OrchestratorMock.buildParameters.cliBuildCommit = commit;
+
+      const script = OrchestratorFolders.downloadBuilderScript('/data/builder');
+
+      expect(script).toContain('TAG="edge"');
+      expect(script).toContain('ASSET="game-ci-linux-$ARCH-$COMMIT.tar.gz"');
+      expect(script).toContain('CHECKSUMS_ASSET="checksums-$COMMIT.txt"');
+      expect(script).toContain(`COMMIT='${commit}'`);
+      expect(script).toContain("REPO='game-ci/cli'");
+      expect(script).toContain('https://github.com/$REPO/releases/download/$TAG');
+      expect(script).toContain('sha256sum');
+      expect(script).toContain('Checksum mismatch');
+    });
+
+    it('downloads the release archive for tagged releases', () => {
+      OrchestratorMock.buildParameters.cliBuildRelease = 'v2.3.4';
+
+      const script = OrchestratorFolders.downloadBuilderScript('/data/builder');
+
+      expect(script).toContain("TAG='v2.3.4'");
+      expect(script).toContain('ASSET="game-ci-linux-$ARCH.tar.gz"');
+      expect(script).toContain('CHECKSUMS_ASSET="checksums.txt"');
+    });
+
+    it('supports x64 and arm64 container architectures', () => {
+      OrchestratorMock.buildParameters.cliBuildRelease = 'v2.3.4';
+
+      const script = OrchestratorFolders.downloadBuilderScript('/data/builder');
+
+      expect(script).toContain('x86_64|amd64) ARCH="x64"');
+      expect(script).toContain('aarch64|arm64) ARCH="arm64"');
+    });
+
+    it('falls back from authenticated to public download when a token is set', () => {
+      OrchestratorMock.buildParameters.cliBuildRelease = 'v2.3.4';
+
+      const script = OrchestratorFolders.downloadBuilderScript('/data/builder');
+
+      expect(script).toContain('TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-${GIT_PRIVATE_TOKEN:-}}}"');
+      expect(script).toContain('Authorization: Bearer $TOKEN');
+      expect(script).toContain('retrying public URL');
+    });
+
+    it('rejects edge builds without a full commit SHA', () => {
+      OrchestratorMock.buildParameters.cliBuildRelease = 'edge';
+      OrchestratorMock.buildParameters.cliBuildCommit = 'abc123';
+
+      expect(() => OrchestratorFolders.downloadBuilderScript('/data/builder')).toThrow(
+        /full commit SHA/,
+      );
+    });
+
+    it('rejects a downloaded build when the identity is missing', () => {
+      OrchestratorMock.buildParameters.cliBuildRelease = '';
+
+      expect(() => OrchestratorFolders.downloadBuilderScript('/data/builder')).toThrow(
+        /build identity is missing/,
+      );
+    });
+
+    it('skips the download when the builder binary is already present', () => {
+      OrchestratorMock.buildParameters.cliBuildRelease = 'v2.3.4';
+
+      const script = OrchestratorFolders.downloadBuilderScript('/data/builder');
+
+      expect(script).toContain('if [ -x "$BUILDER_DEST/game-ci" ]; then');
+      expect(script).toContain('skipping download');
+    });
+
+    it('generates valid shell for edge, release and customUrl downloads', () => {
+      const scripts: string[] = [];
+
+      OrchestratorMock.buildParameters.cliBuildRelease = 'edge';
+      OrchestratorMock.buildParameters.cliBuildCommit = commit;
+      scripts.push(OrchestratorFolders.downloadBuilderScript('/data/builder'));
+
+      OrchestratorMock.buildParameters.cliBuildRelease = 'v2.3.4';
+      scripts.push(OrchestratorFolders.downloadBuilderScript('/data/builder'));
+
+      OrchestratorMock.buildParameters.builderUrl = "https://example.com/it's.tar.gz";
+      scripts.push(OrchestratorFolders.downloadBuilderScript('/data/builder'));
+
+      for (const script of scripts) {
+        const result = spawnSync('bash', ['-n'], { input: script, encoding: 'utf8' });
+        if (result.error) {
+          // No bash on this machine; the assertions above still pin content.
+          continue;
+        }
+        expect(result.stderr).toBe('');
+        expect(result.status).toBe(0);
+      }
     });
   });
 });

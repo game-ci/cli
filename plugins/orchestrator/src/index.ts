@@ -133,6 +133,25 @@ export type {
   LocalCacheSaveOptions,
 } from './model/orchestrator/services/cache/local-cache-service';
 export { CacheCheckpointService } from './model/orchestrator/services/cache/cache-checkpoint-service';
+export type {
+  CacheBackend,
+  CacheLocation,
+  CacheLocationProtocol,
+  CacheRestoreResult,
+} from './model/orchestrator/services/cache/cache-backend';
+export { LocalCacheBackend } from './model/orchestrator/services/cache/local-cache-backend';
+export type { LocalCacheBackendOptions } from './model/orchestrator/services/cache/local-cache-backend';
+export { RcloneCacheBackend } from './model/orchestrator/services/cache/rclone-cache-backend';
+export type {
+  CacheCommandResult,
+  CacheCommandRunner,
+  RcloneCacheBackendOptions,
+} from './model/orchestrator/services/cache/rclone-cache-backend';
+export {
+  CacheBackendRegistry,
+  createDefaultCacheBackendRegistry,
+} from './model/orchestrator/services/cache/cache-backends';
+export type { DefaultCacheBackendOptions } from './model/orchestrator/services/cache/cache-backends';
 export { SubmoduleProfileService } from './model/orchestrator/services/submodule/submodule-profile-service';
 export { LfsAgentService } from './model/orchestrator/services/lfs/lfs-agent-service';
 export { GitHooksService } from './model/orchestrator/services/hooks/git-hooks-service';

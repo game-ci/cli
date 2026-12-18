@@ -242,8 +242,11 @@ export function mapCliOptionsToBuildParameters(options: Record<string, any>): Bu
     options.branch || process.env.GITHUB_REF?.replace('refs/', '').replace('heads/', '') || '';
   bp.gitSha = options.gitSha || process.env.GITHUB_SHA || '';
   bp.githubRepo = options.githubRepo || process.env.GITHUB_REPOSITORY || '';
-  bp.orchestratorRepoName = options.orchestratorRepoName || 'game-ci/orchestrator';
+  bp.orchestratorRepoName = options.orchestratorRepoName || 'game-ci/cli';
   bp.orchestratorBranch = options.orchestratorBranch || 'main';
+  bp.builderUrl = options.builderUrl || '';
+  bp.cliBuildRelease = options.cliBuildRelease || process.env.GAME_CI_CLI_BUILD_RELEASE || '';
+  bp.cliBuildCommit = options.cliBuildCommit || process.env.GAME_CI_CLI_BUILD_COMMIT || '';
   bp.orchestratorDebug = options.orchestratorDebug === true || options.orchestratorDebug === 'true';
   bp.cacheKey = options.cacheKey || bp.branch;
 

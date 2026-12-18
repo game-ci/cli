@@ -15,8 +15,9 @@
  * Embedding the assets removes that whole class of failure: the binary
  * extracts them to a content-addressed cache on first use instead.
  *
- * The output is committed, the same way plugins/unity/dist is, and CI checks
- * it is up to date.
+ * The output is generated on demand by `bun run build`, `bun run test` and
+ * `bun run build:binary`, and is deliberately not committed: it changes with
+ * every dist/ edit and conflicts on every PR pair touching the same area.
  */
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';

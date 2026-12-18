@@ -81,9 +81,9 @@ jobs:
       - name: Install dependencies
         run: bun install
 
-      # Regenerated rather than trusted from the checkout, so a release can
+      # Generated rather than trusted from the checkout, so a release can
       # never ship a binary whose embedded assets are stale relative to
-      # dist/. tests.yml separately fails the PR if the committed copy drifts.
+      # dist/. The generated file is not committed.
       - name: Generate embedded assets
         run: bun run build:assets
 

@@ -80,6 +80,12 @@ class BuildParameters {
   engineLaunchWrapper!: string;
   skipInContainerClone!: boolean;
   repoPathOverride!: string;
+  // Remote builder bootstrap. Compiled CLIs download the release archive
+  // matching cliBuildRelease/CliBuild.current(); source checkouts clone
+  // orchestratorRepoName@orchestratorBranch instead.
+  builderUrl!: string;
+  cliBuildRelease!: string;
+  cliBuildCommit!: string;
   lockedWorkspace!: string;
   cacheSaveOnFailure!: boolean;
   cacheSaveOnFailureFilter!: string;
@@ -316,11 +322,11 @@ class BuildParameters {
     // Initialize the engine plugin (Unity is built-in, others require enginePlugin source)
     initEngine(p.engine, p.enginePlugin || undefined);
 
-    p.orchestratorRepoName =
-      Input.getInput('orchestratorRepoName') ||
-      process.env.GITHUB_REPOSITORY ||
-      'game-ci/unity-builder';
+    p.orchestratorRepoName = Input.getInput('orchestratorRepoName') || 'game-ci/cli';
     p.orchestratorBranch = Input.getInput('orchestratorBranch') || 'main';
+    p.builderUrl = OrchestratorOptions.builderUrl;
+    p.cliBuildRelease = process.env.GAME_CI_CLI_BUILD_RELEASE || '';
+    p.cliBuildCommit = process.env.GAME_CI_CLI_BUILD_COMMIT || '';
     p.githubRepo = Input.getInput('githubRepo') || process.env.GITHUB_REPOSITORY || '';
     p.gitAuthMode = Input.getInput('gitAuthMode') || 'header';
     // Names this build's retained workspace and locks, so it must be unique.

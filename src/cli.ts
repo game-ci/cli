@@ -70,6 +70,13 @@ export class Cli {
     // commands on a host build.
     this.cliCommand = CliCommand.of(process.execPath, process.argv[1]);
     process.env.GAME_CI_CLI_COMMAND ??= this.cliCommand;
+
+    // Remote build containers download the compiled CLI matching the one
+    // that dispatched them. Compose the asset name from these two values;
+    // source checkouts leave release empty and keep the clone fallback.
+    const build = CliBuild.current();
+    process.env.GAME_CI_CLI_BUILD_RELEASE ??= build.release ?? "";
+    process.env.GAME_CI_CLI_BUILD_COMMIT ??= build.commit ?? "";
   }
 
   public async setup() {
@@ -127,18 +134,23 @@ export class Cli {
     // still resolved by its public name/exports (@game-ci/orchestrator/cli-plugin),
     // never a relative path into its src/ tree.
     //
-    // These use literal `import()` expressions (not PluginLoader.load's
-    // string-parameter path) because Bun's --compile bundler can only trace
-    // a dynamic import whose specifier is a source-level string literal at
-    // the call site - `import(variable)` inside a shared helper resolves
-    // fine under `bun run`/`bun test` but throws "Cannot find module" in
-    // the compiled standalone binary the moment a real command needs a
-    // plugin (never during --help, which doesn't reach this code path).
-    // See game-ci/cli#151.
-    await PluginLoader.loadModule(
-      await import("@game-ci/orchestrator/cli-plugin"),
-      "@game-ci/orchestrator/cli-plugin",
-    );
+    // Its provider adapters pull in the AWS/K8s/GCP SDKs (~200ms just to
+    // import from source), and only `orchestrate`/`remote`/`remote-cli-*`
+    // use them, so registration is deferred until one of those commands or
+    // the orchestrator's `*` options are actually needed. `--help`, `build`,
+    // `test`, `deploy` and the rest never pay for it.
+    //
+    // Literal `import()` expressions (not PluginLoader.load's string-parameter
+    // path) because Bun's --compile bundler can only trace a dynamic import
+    // whose specifier is a source-level string literal - `import(variable)`
+    // inside a shared helper throws "Cannot find module" in the compiled
+    // binary the moment a real command needs a plugin (game-ci/cli#151).
+    PluginRegistry.registerLazy({
+      name: "orchestrator",
+      load: async () => (await import("@game-ci/orchestrator/cli-plugin")).default,
+      commands: ["orchestrate", "remote", "remote-cli-*"],
+      options: ["*"],
+    });
     await PluginLoader.loadModule(await import("@game-ci/steam-deploy"), "@game-ci/steam-deploy");
     await PluginLoader.loadModule(
       await import("@game-ci/runtime-test-framework"),
@@ -332,6 +344,18 @@ export class Cli {
       .default("cliPath", this.cliPath)
       .default("cliDistPath", this.cliDistPath)
       .default("cliCommand", this.cliCommand)
+      .option("cliBuildRelease", {
+        description: "Internal: host CLI build release identity for remote builder downloads",
+        type: "string",
+        default: process.env.GAME_CI_CLI_BUILD_RELEASE ?? "",
+        hidden: true,
+      })
+      .option("cliBuildCommit", {
+        description: "Internal: host CLI build commit identity for remote builder downloads",
+        type: "string",
+        default: process.env.GAME_CI_CLI_BUILD_COMMIT ?? "",
+        hidden: true,
+      })
       .default("cliStoragePath", this.cliStoragePath)
       .default("isRunningLocally", this.isRunningLocally)
       .default("hostPlatform", this.hostPlatform)
@@ -388,7 +412,7 @@ export class Cli {
     return [];
   }
 
-  private registerCommand(args: YargsArguments) {
+  private async registerCommand(args: YargsArguments) {
     const { engine, engineVersion, _: command, target } = args;
     const commandCast = command as string[];
     // `deploy <target> [buildPath]`'s <target> is a named yargs positional
@@ -397,6 +421,7 @@ export class Cli {
     // CommandFactory's [command, ...subCommands] dispatch still sees it as
     // subCommands[0], exactly as if it actually were the second `_` entry.
     const fullCommand = target ? [...commandCast, target as string] : commandCast;
+    if (fullCommand[0]) await PluginRegistry.ensureForCommand(fullCommand[0]);
     this.command = new CommandFactory().selectEngine(engine, engineVersion).createCommand(fullCommand);
   }
 

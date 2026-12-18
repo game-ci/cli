@@ -173,6 +173,60 @@ describe('BuildAutomationWorkflow.BuildWorkflow (local/local-system branch)', ()
     expect(script).toContain('/entrypoint.sh');
     expect(script).not.toContain('STEPS_DIR');
   });
+
+  it('clones the builder source checkout inside containers when no build identity is set', () => {
+    Orchestrator.buildParameters = makeBuildParameters({ providerStrategy: 'local-docker' });
+
+    const script = getBuildWorkflow();
+
+    expect(script).toContain('git clone -q -b "$BRANCH"');
+    expect(script).toContain(
+      'node "/data/test-build-guid/builder/dist/index.js" remote-cli-log-stream',
+    );
+    expect(script).toContain(
+      'node "/data/test-build-guid/builder/dist/index.js" remote-cli-post-build',
+    );
+    expect(script).not.toContain('game-ci-linux-$ARCH');
+  });
+
+  it('downloads the matching packaged CLI and runs it for compiled release builds', () => {
+    Orchestrator.buildParameters = makeBuildParameters({
+      providerStrategy: 'local-docker',
+      cliBuildRelease: 'edge',
+      cliBuildCommit: '0123456789abcdef0123456789abcdef01234567',
+    });
+
+    const script = getBuildWorkflow();
+
+    expect(script).toContain('game-ci-linux-$ARCH-$COMMIT.tar.gz');
+    expect(script).not.toContain('git clone -q -b "$BRANCH"');
+    expect(script).toContain('"/data/test-build-guid/builder/game-ci" remote-cli-log-stream');
+    expect(script).toContain('"/data/test-build-guid/builder/game-ci" remote-cli-post-build');
+  });
+
+  it('downloads the matching packaged CLI for aws/k8s containers too', () => {
+    Orchestrator.buildParameters = makeBuildParameters({
+      providerStrategy: 'k8s',
+      cliBuildRelease: 'v2.3.4',
+    });
+
+    const script = getBuildWorkflow();
+
+    expect(script).toContain('ASSET="game-ci-linux-$ARCH.tar.gz"');
+    expect(script).toContain('"/data/test-build-guid/builder/game-ci" remote-cli-log-stream');
+  });
+
+  it('uses an explicit builderUrl inside containers', () => {
+    Orchestrator.buildParameters = makeBuildParameters({
+      providerStrategy: 'local-docker',
+      builderUrl: 'https://example.com/custom-game-ci.tar.gz',
+    });
+
+    const script = getBuildWorkflow();
+
+    expect(script).toContain("CUSTOM_URL='https://example.com/custom-game-ci.tar.gz'");
+    expect(script).toContain('"/data/test-build-guid/builder/game-ci" remote-cli-log-stream');
+  });
 });
 
 describe('BuildAutomationWorkflow.BuildWorkflow -- middleware command-hook wiring', () => {

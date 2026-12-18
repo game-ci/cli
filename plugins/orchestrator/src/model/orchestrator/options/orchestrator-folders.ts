@@ -5,6 +5,147 @@ import BuildParameters from '../../build-parameters';
 import { getEngine } from '../../engine';
 
 export class OrchestratorFolders {
+  /** Single-quote a value for a POSIX shell script. */
+  private static shellQuote(value: string): string {
+    return `'${value.replace(/'/g, `'\\''`)}'`;
+  }
+
+  /**
+   * A compiled CLI (release tag or edge build) downloads the builder archive
+   * published for that build. An explicit builderUrl overrides the download
+   * location, and a source checkout (no release) keeps the existing clone
+   * fallback so local runs and CI test the checkout under test.
+   */
+  public static get useDownloadedBuilder(): boolean {
+    const buildParameters = Orchestrator.buildParameters;
+    if (!buildParameters) return false;
+    if (String(buildParameters.builderUrl || '').trim()) return true;
+
+    const release = String(buildParameters.cliBuildRelease || '').trim();
+
+    return release !== '' && release !== 'unreleased';
+  }
+
+  /** The shell command that runs the builder CLI inside a remote container. */
+  public static builderCommand(dest: string): string {
+    const linuxDest = OrchestratorFolders.ToLinuxFolder(dest);
+
+    return OrchestratorFolders.useDownloadedBuilder
+      ? `"${linuxDest}/game-ci"`
+      : `node "${linuxDest}/dist/index.js"`;
+  }
+
+  /** Install the builder into `dest`: download the matching archive or clone the source checkout. */
+  public static builderSetupScript(dest: string): string {
+    return OrchestratorFolders.useDownloadedBuilder
+      ? OrchestratorFolders.downloadBuilderScript(dest)
+      : OrchestratorFolders.cloneBuilderScript(dest);
+  }
+
+  /**
+   * Shell script that downloads and extracts the game-ci CLI release archive
+   * for the host CLI's build (or the explicit builderUrl) into `dest`.
+   *
+   * Release builds use `game-ci-linux-<arch>.tar.gz` from their tag; edge
+   * builds use the per-commit `game-ci-linux-<arch>-<commit>.tar.gz` from the
+   * rolling `edge` prerelease (checksums-<commit>.txt). The archive root holds
+   * the `game-ci` executable and the `dist/` platform scripts.
+   */
+  public static downloadBuilderScript(dest: string): string {
+    const buildParameters = Orchestrator.buildParameters;
+    const customUrl = String(buildParameters?.builderUrl || '').trim();
+    const release = String(buildParameters?.cliBuildRelease || '').trim();
+    const commit = String(buildParameters?.cliBuildCommit || '').trim();
+    const repoName = String(buildParameters?.orchestratorRepoName || 'game-ci/cli').trim();
+
+    if (!customUrl) {
+      if (!release || release === 'unreleased') {
+        throw new Error(
+          'Cannot download the builder: the host CLI build identity is missing (set builderUrl to override).',
+        );
+      }
+      if (release === 'edge' && !/^[0-9a-f]{40}$/.test(commit)) {
+        throw new Error(
+          `Cannot download the builder: the edge build has no full commit SHA (got '${commit}').`,
+        );
+      }
+    }
+
+    const linuxDest = OrchestratorFolders.ToLinuxFolder(dest);
+    const download = customUrl
+      ? `CUSTOM_URL=${OrchestratorFolders.shellQuote(customUrl)}
+echo "[builder] Downloading builder from $CUSTOM_URL"
+_download "$CUSTOM_URL" "$ARCHIVE" || { echo "[builder] Failed to download builder archive from $CUSTOM_URL" >&2; exit 1; }`
+      : `${release === 'edge' ? `TAG="edge"\nASSET="game-ci-linux-$ARCH-$COMMIT.tar.gz"\nCHECKSUMS_ASSET="checksums-$COMMIT.txt"` : `TAG=${OrchestratorFolders.shellQuote(release)}\nASSET="game-ci-linux-$ARCH.tar.gz"\nCHECKSUMS_ASSET="checksums.txt"`}
+REPO=${OrchestratorFolders.shellQuote(repoName)}
+RELEASE_BASE="https://github.com/$REPO/releases/download/$TAG"
+echo "[builder] Downloading $ASSET from $RELEASE_BASE"
+_download "$RELEASE_BASE/$ASSET" "$ARCHIVE" || { echo "[builder] Failed to download $ASSET from $RELEASE_BASE" >&2; exit 1; }
+if _download "$RELEASE_BASE/$CHECKSUMS_ASSET" "$CHECKSUMS" 2>/dev/null; then
+  if command -v sha256sum >/dev/null 2>&1; then
+    EXPECTED="$(awk -v want="$ASSET" '$NF == want { print $1; exit }' "$CHECKSUMS")"
+    if [ -n "$EXPECTED" ]; then
+      ACTUAL="$(sha256sum "$ARCHIVE" | awk '{print $1}')"
+      if [ "$ACTUAL" != "$EXPECTED" ]; then
+        echo "[builder] Checksum mismatch for $ASSET (expected $EXPECTED, got $ACTUAL)" >&2
+        exit 1
+      fi
+      echo "[builder] Verified $ASSET checksum"
+    else
+      echo "[builder] Warning: no checksum listed for $ASSET in $CHECKSUMS_ASSET"
+    fi
+  else
+    echo "[builder] Warning: sha256sum unavailable; skipping checksum verification"
+  fi
+else
+  echo "[builder] Warning: could not fetch $CHECKSUMS_ASSET; skipping checksum verification"
+fi`;
+
+    return `BUILDER_DEST="${linuxDest}"
+if [ -x "$BUILDER_DEST/game-ci" ]; then
+  echo "[builder] CLI already present at $BUILDER_DEST/game-ci -- skipping download"
+else
+  rm -rf "$BUILDER_DEST" 2>/dev/null || true
+  mkdir -p "$BUILDER_DEST"
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "[builder] curl is required to download the game-ci CLI binary" >&2
+    exit 1
+  fi
+  if ! command -v tar >/dev/null 2>&1; then
+    echo "[builder] tar is required to extract the game-ci CLI binary" >&2
+    exit 1
+  fi
+  ARCH="$(uname -m)"
+  case "$ARCH" in
+    x86_64|amd64) ARCH="x64" ;;
+    aarch64|arm64) ARCH="arm64" ;;
+    *) echo "[builder] Unsupported container architecture: $ARCH" >&2; exit 1 ;;
+  esac
+  ARCHIVE="$BUILDER_DEST/game-ci.tar.gz"
+  CHECKSUMS="$BUILDER_DEST/checksums.txt"
+  COMMIT=${OrchestratorFolders.shellQuote(commit)}
+  TOKEN="\${GITHUB_TOKEN:-\${GH_TOKEN:-\${GIT_PRIVATE_TOKEN:-}}}"
+  _download() {
+    _url="$1"; _out="$2"
+    if [ -n "$TOKEN" ]; then
+      if curl -fsSL --retry 4 --retry-delay 3 --connect-timeout 20 -H "Authorization: Bearer $TOKEN" "$_url" -o "$_out"; then return 0; fi
+      echo "[builder] Authenticated download failed; retrying public URL" >&2
+    fi
+    curl -fsSL --retry 4 --retry-delay 3 --connect-timeout 20 "$_url" -o "$_out"
+  }
+  ${download}
+  echo "[builder] Extracting builder archive"
+  tar -xzf "$ARCHIVE" -C "$BUILDER_DEST" || { echo "[builder] Failed to extract builder archive" >&2; exit 1; }
+  chmod +x "$BUILDER_DEST/game-ci" 2>/dev/null || true
+  if [ ! -x "$BUILDER_DEST/game-ci" ]; then
+    echo "[builder] Builder archive did not contain an executable game-ci binary at $BUILDER_DEST/game-ci" >&2
+    exit 1
+  fi
+  rm -f "$ARCHIVE" "$CHECKSUMS"
+  echo "[builder] Builder ready at $BUILDER_DEST/game-ci"
+fi`;
+  }
+
   public static readonly repositoryFolder = 'repo';
 
   public static ToLinuxFolder(folder: string) {
