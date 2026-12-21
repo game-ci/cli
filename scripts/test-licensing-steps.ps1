@@ -272,6 +272,13 @@ foreach ($set in @(
 # The activation scripts themselves, run on this pwsh against a stub client
 # that plays back one fixture per call (the last once the list runs out) and
 # always exits 0, as the real client does for both failures under test.
+#
+# The stub is a bash script, so this part runs on Linux and macOS pwsh only (CI
+# runs it on ubuntu-latest). On Windows it is skipped and the classifier cases
+# above still run, so the suite stays usable there.
+if ($IsWindows) {
+  Write-Host '  SKIP activation script cases: the stub client needs bash (non-Windows pwsh)'
+} else {
 $activateWork = Join-Path ([IO.Path]::GetTempPath()) "licensing-activate-$PID"
 $unityRoot = Join-Path $activateWork 'unity'
 $clientDir = Join-Path $unityRoot 'Editor/Data/Resources/Licensing/Client'
@@ -349,6 +356,7 @@ foreach ($set in @(
 }
 
 Remove-Item -Recurse -Force $activateWork
+}
 
 Write-Host ""
 Write-Host "Licensing step tests (PowerShell): $script:pass passed, $script:fail failed"
