@@ -118,17 +118,23 @@ export class DockerTestOptions implements IOptions {
         demandOption: false,
         default: '',
       })
+      // Default to UPM_REGISTRY_* from the environment: unity-test-runner
+      // documents passing them via `env:` and has no inputs for them, and a
+      // secret belongs in the environment rather than argv. defaultDescription
+      // keeps the token itself out of --help.
       .option('privateRegistryToken', {
         description: 'Auth token for a private UPM registry, written to .upmconfig.toml before testing.',
         type: 'string',
         demandOption: false,
-        default: '',
+        default: process.env.UPM_REGISTRY_TOKEN || '',
+        defaultDescription: '$UPM_REGISTRY_TOKEN',
       })
       .option('privateRegistryUser', {
         description: 'Username for a private UPM registry that requires one even with token auth (e.g. Azure DevOps).',
         type: 'string',
         demandOption: false,
-        default: '',
+        default: process.env.UPM_REGISTRY_USER || '',
+        defaultDescription: '$UPM_REGISTRY_USER',
       })
       .option('runAsHostUser', {
         description: String.dedent`Linux only. Run as a user matching the host system's UID/GID instead of the
@@ -183,13 +189,15 @@ export class DockerTestOptions implements IOptions {
         default: 'default',
       })
       .option('containerRegistryRepository', {
-        description: 'Container registry and repository to pull the Unity editor image from. Only applies if customImage is not set.',
+        description:
+          'Container registry and repository to pull the Unity editor image from. Only applies if customImage is not set.',
         type: 'string',
         demandOption: false,
         default: 'unityci/editor',
       })
       .option('containerRegistryImageVersion', {
-        description: 'Pin the container image generation. By default, the CLI selects the first available official Unity image in generation order 3, 4.',
+        description:
+          'Pin the container image generation. By default, the CLI selects the first available official Unity image in generation order 3, 4.',
         type: 'string',
         demandOption: false,
       })
