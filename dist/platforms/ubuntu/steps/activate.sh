@@ -158,7 +158,26 @@ if [[ "$LICENSING_METHOD" == "file" ]]; then
 
       UNITY_EXIT_CODE=${PIPESTATUS[0]}
 
+      # Same false-success guard as the main personal path below, inside the
+      # loop for the same reason: the client exits 0 having "processed" a
+      # request that assigned no seat (fail now), or having assigned a seat
+      # whose licence file was not written (retry). See that comment.
       if [ "$UNITY_EXIT_CODE" -eq 0 ]; then
+        PERSONAL_OUTCOME="$(unity_personal_client_outcome "$ACTIVATE_LOG")"
+        if [ "$PERSONAL_OUTCOME" = "ok" ]; then
+          break
+        fi
+
+        UNITY_EXIT_CODE=1
+
+        if [ "$PERSONAL_OUTCOME" = "license-file-missing" ] && [ "$ATTEMPT" -lt "$UNITY_ACTIVATE_MAX_ATTEMPTS" ]; then
+          UNITY_ACTIVATE_RETRY_DELAY="$(unity_license_retry_delay "$ATTEMPT")"
+          unity_license_retry_notice "Personal activation" "$ATTEMPT" "$UNITY_ACTIVATE_MAX_ATTEMPTS" "$UNITY_ACTIVATE_RETRY_DELAY"
+          sleep "$UNITY_ACTIVATE_RETRY_DELAY"
+          continue
+        fi
+
+        echo "##[error] The fallback processed the activation request but assigned no seat."
         break
       fi
 
@@ -172,14 +191,6 @@ if [[ "$LICENSING_METHOD" == "file" ]]; then
 
       break
     done
-
-    # Same false-success guard as the main personal path below: the client
-    # exits 0 having "processed" a request that assigned no seat.
-    if [ "$UNITY_EXIT_CODE" -eq 0 ] &&
-       grep -qiE "No seat available|No license activation found for this computer" "$ACTIVATE_LOG"; then
-      UNITY_EXIT_CODE=1
-      echo "##[error] The fallback processed the activation request but assigned no seat."
-    fi
 
     if [ "$UNITY_EXIT_CODE" -ne 0 ]; then
       explain_personal_activation_failure "$ACTIVATE_LOG" || true
@@ -375,7 +386,52 @@ elif [[ "$LICENSING_METHOD" == "personal" ]]; then
 
     UNITY_EXIT_CODE=${PIPESTATUS[0]}
 
+    # The licensing client exits 0 when it has *processed* the request, not
+    # when it has actually been given a seat. Unity 2020.3.49f1's client 1.12.1
+    # ends a personal activation with "No seat available." / "No license
+    # activation found for this computer." and still exits 0, so this script
+    # reported "Activation complete." and the build went on to fail later with
+    # an unrelated-looking licensing error. Measured across 2020.3.49f1 /
+    # 2022.3.62f3 / 6000.0.36f1 / 6000.6.0f1 by
+    # .github/workflows/licensing-capability-matrix.yml - only 2020.3.49f1
+    # exhibits it, because --include-personal does not exist on its client and
+    # --activate-all alone does not cover Personal seats.
+    #
+    # Checked inside the loop, not after it, because 6000.x prints the same
+    # "No license activation found" line on a different, transient failure:
+    # the seat is assigned ("Status: [200] ASSIGN_SEAT") and only the licence
+    # file is missing, and the same job passes when run again. Checked after
+    # the loop, that case could never be retried. See
+    # unity_personal_client_outcome (licensing_method.sh) for both logs.
+    #
+    # Nothing has to be cleaned up before the retry. return_license.sh is only
+    # armed after a successful activation (runsteps.sh), and
+    # GAME_CI_ACTIVATED_VIA is only set by the fallback in the `file` branch on
+    # success, so there is no half-registered return to undo. The retry runs
+    # on the same machine with the same account, so it should be asking for
+    # the seat this machine was just assigned, not a second one. That is
+    # inferred, not measured: the failure is too rare to reproduce on demand.
+    # If every attempt fails, that seat stays assigned, because the return
+    # step is never armed for a failed activation. Failing on the first
+    # attempt, as this did before, leaves it assigned the same way.
     if [ "$UNITY_EXIT_CODE" -eq 0 ]; then
+      PERSONAL_OUTCOME="$(unity_personal_client_outcome "$ACTIVATE_LOG")"
+      if [ "$PERSONAL_OUTCOME" = "ok" ]; then
+        break
+      fi
+
+      UNITY_EXIT_CODE=1
+
+      if [ "$PERSONAL_OUTCOME" = "license-file-missing" ] && [ "$ATTEMPT" -lt "$UNITY_ACTIVATE_MAX_ATTEMPTS" ]; then
+        UNITY_ACTIVATE_RETRY_DELAY="$(unity_license_retry_delay "$ATTEMPT")"
+        unity_license_retry_notice "Personal activation" "$ATTEMPT" "$UNITY_ACTIVATE_MAX_ATTEMPTS" "$UNITY_ACTIVATE_RETRY_DELAY"
+        sleep "$UNITY_ACTIVATE_RETRY_DELAY"
+        continue
+      fi
+
+      echo "##[error] Unity processed the activation request but assigned no seat."
+      echo "This usually means the account has no Personal seat available -"
+      echo "check https://id.unity.com for seats already in use elsewhere."
       break
     fi
 
@@ -389,34 +445,6 @@ elif [[ "$LICENSING_METHOD" == "personal" ]]; then
 
     break
   done
-
-  # The licensing client exits 0 when it has *processed* the request, not when
-  # it has actually been given a seat. Unity 2020.3.49f1's client 1.12.1 ends
-  # a personal activation with:
-  #
-  #   Activation processed successfully.
-  #   No seat available.
-  #   Trying to update entitlement license file ...
-  #   No license activation found for this computer. (UnityEntitlementLicense.xml)
-  #
-  # and still exits 0, so this script reported "Activation complete." and the
-  # build went on to fail later with an unrelated-looking licensing error. A
-  # genuine activation instead prints a seat assignment:
-  #
-  #   Seat ID: <id>-UnityPersonal
-  #   Status: [200] ASSIGN_SEAT
-  #
-  # Measured across 2020.3.49f1 / 2022.3.62f3 / 6000.0.36f1 / 6000.6.0f1 by
-  # .github/workflows/licensing-capability-matrix.yml - only 2020.3.49f1
-  # exhibits it, because --include-personal does not exist on its client and
-  # --activate-all alone does not cover Personal seats.
-  if [ "$UNITY_EXIT_CODE" -eq 0 ] &&
-     grep -qiE "No seat available|No license activation found for this computer" "$ACTIVATE_LOG"; then
-    UNITY_EXIT_CODE=1
-    echo "##[error] Unity processed the activation request but assigned no seat."
-    echo "This usually means the account has no Personal seat available -"
-    echo "check https://id.unity.com for seats already in use elsewhere."
-  fi
 
   # Seat exhaustion and 2FA both surface as a generic non-zero exit, and need
   # completely different fixes - say which one it was while the log is still
