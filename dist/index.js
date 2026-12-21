@@ -268376,12 +268376,14 @@ class DockerTestOptions {
       description: "Auth token for a private UPM registry, written to .upmconfig.toml before testing.",
       type: "string",
       demandOption: false,
-      default: ""
+      default: process.env.UPM_REGISTRY_TOKEN || "",
+      defaultDescription: "$UPM_REGISTRY_TOKEN"
     }).option("privateRegistryUser", {
       description: "Username for a private UPM registry that requires one even with token auth (e.g. Azure DevOps).",
       type: "string",
       demandOption: false,
-      default: ""
+      default: process.env.UPM_REGISTRY_USER || "",
+      defaultDescription: "$UPM_REGISTRY_USER"
     }).option("runAsHostUser", {
       description: String.dedent`Linux only. Run as a user matching the host system's UID/GID instead of the
         container's default root user, so artifacts aren't left root-owned on the host.`,
