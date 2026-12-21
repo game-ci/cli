@@ -292,6 +292,9 @@ if [ "$1" = "--help" ]; then
 fi
 echo "CLIENT $*" >> "$ARGV_LOG"
 call="$(grep -c '^CLIENT' "$ARGV_LOG")"
+# Newline-separated, so a checkout path with spaces stays one argument.
+IFS=$'\n'
+set -f
 set -- $STUB_LOG_SEQUENCE
 [ "$call" -gt "$#" ] && call="$#"
 grep -v '^#' "${!call}"
@@ -330,7 +333,7 @@ foreach ($set in @(
   )) {
   $name = $set.Name
 
-  $r = Invoke-Activate $set.Script "$missingFixture $grantedFixture"
+  $r = Invoke-Activate $set.Script "$missingFixture`n$grantedFixture"
   CheckContains "$name`: a missing licence file after ASSIGN_SEAT is retried" $r.Output `
     '::warning::Personal activation hit a known-transient Unity licensing error (attempt 1 of 3)'
   Check "$name`: and the client runs again" $r.Calls 2
@@ -347,12 +350,40 @@ foreach ($set in @(
 
   # Also the container set's regression: its guard used to read a variable the
   # script never set, so this run reported success.
-  $r = Invoke-Activate $set.Script "$noSeatFixture $grantedFixture"
+  $r = Invoke-Activate $set.Script "$noSeatFixture`n$grantedFixture"
   Check "$name`: no seat assigned is not retried" $r.Calls 1
   CheckNotContains "$name`: and announces no retry" $r.Output 'known-transient'
   CheckContains "$name`: and fails with the no-seat error" $r.Output `
     'Unity processed the activation request but assigned no seat.'
   Check "$name`: and exits non-zero" ($r.Status -ne 0) $true
+}
+
+# The container set's .ulf fallback: a machine-binding mismatch falls back to
+# the account, and entrypoint.ps1 returns the licence in a finally block even
+# when activation failed. A seat assigned without a licence file must still
+# leave the marker that makes that return step release it.
+$unityExe = Join-Path $unityRoot 'Editor/Unity.exe'
+Set-Content -Path $unityExe -Value "#!/usr/bin/env bash`necho `"Machine bindings don't match`"`nexit 1"
+chmod +x $unityExe
+$containerActivate = Join-Path $repoRoot 'dist/platforms/windows/activate.ps1'
+foreach ($case in @(
+    @{ Sequence = "$missingFixture"; Expected = 'personal'; What = 'a seat assigned on every attempt but never usable' },
+    @{ Sequence = "$noSeatFixture"; Expected = ''; What = 'no seat assigned' }
+  )) {
+  Clear-LicenseEnv
+  Set-Content -Path $argvLog -Value $null
+  $Env:UNITY_LICENSE = '<License/>'
+  $Env:UNITY_EMAIL = 'ci@example.com'; $Env:UNITY_PASSWORD = 'pw123456'
+  $Env:UNITY_LICENSE_RETRY_MAX_ATTEMPTS = '2'; $Env:UNITY_LICENSE_RETRY_DELAY_SECONDS = '0'
+  $Env:UNITY_PATH = $unityRoot; $Env:ACTIVATE_LICENSE_PATH = $activateDir
+  $Env:ARGV_LOG = $argvLog; $Env:STUB_LOG_SEQUENCE = $case.Sequence
+  $out = & pwsh -NoProfile -Command "& '$containerActivate' *> `$null; Write-Output `"MARKER=`$Env:GAME_CI_ACTIVATED_VIA`"" 2>&1
+  Clear-LicenseEnv
+  foreach ($name in 'UNITY_PATH', 'ACTIVATE_LICENSE_PATH', 'ARGV_LOG', 'STUB_LOG_SEQUENCE') {
+    Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+  }
+  Check "container: a failed .ulf fallback after $($case.What) leaves GAME_CI_ACTIVATED_VIA='$($case.Expected)'" `
+    (LastLine (($out | Out-String).Trim())) "MARKER=$($case.Expected)"
 }
 
 Remove-Item -Recurse -Force $activateWork

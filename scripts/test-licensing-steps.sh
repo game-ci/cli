@@ -1025,10 +1025,13 @@ if [ "$1" = "--help" ]; then
   exit 0
 fi
 echo "CLIENT $*" >> "$ARGV_LOG"
-# STUB_LOG_SEQUENCE is a space-separated list of fixture paths: call N prints
+# STUB_LOG_SEQUENCE is a newline-separated list of fixture paths (newlines, so
+# a checkout path with spaces stays one argument): call N prints
 # fixture N (the last one once the list runs out), minus its '#' header. Every
 # call exits 0, as the real client does for both failures under test.
 call="$(grep -c '^CLIENT' "$ARGV_LOG")"
+IFS=$'\n'
+set -f
 set -- $STUB_LOG_SEQUENCE
 [ "$call" -gt "$#" ] && call="$#"
 grep -v '^#' "${!call}"
@@ -1045,7 +1048,7 @@ for PLATFORM in ubuntu mac; do
   : > "$ARGV_LOG"
   OUT=$(run_step UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
     UNITY_LICENSE_RETRY_MAX_ATTEMPTS=3 UNITY_LICENSE_RETRY_DELAY_SECONDS=0 \
-    STEPS_DIR="$PLATFORM_STEPS" STUB_LOG_SEQUENCE="$MISSING_FIXTURE $GRANTED_FIXTURE" \
+    STEPS_DIR="$PLATFORM_STEPS" STUB_LOG_SEQUENCE="$MISSING_FIXTURE"$'\n'"$GRANTED_FIXTURE" \
     bash -c 'source "$STEPS_DIR/activate.sh"' 2>&1)
   STATUS=$?
   check "$PLATFORM: a missing licence file after ASSIGN_SEAT is retried" "$OUT" \
@@ -1078,7 +1081,7 @@ for PLATFORM in ubuntu mac; do
   : > "$ARGV_LOG"
   OUT=$(run_step UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
     UNITY_LICENSE_RETRY_MAX_ATTEMPTS=3 UNITY_LICENSE_RETRY_DELAY_SECONDS=0 \
-    STEPS_DIR="$PLATFORM_STEPS" STUB_LOG_SEQUENCE="$NO_SEAT_FIXTURE $GRANTED_FIXTURE" \
+    STEPS_DIR="$PLATFORM_STEPS" STUB_LOG_SEQUENCE="$NO_SEAT_FIXTURE"$'\n'"$GRANTED_FIXTURE" \
     bash -c 'source "$STEPS_DIR/activate.sh"' 2>&1)
   STATUS=$?
   check_eq "$PLATFORM: no seat assigned is not retried" "$(grep -c '^CLIENT' "$ARGV_LOG")" "1"
@@ -1102,7 +1105,7 @@ chmod +x "$WORK/unity-editor"
 : > "$ARGV_LOG"
 OUT=$(run_step UNITY_LICENSE="<License/>" UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
   UNITY_LICENSE_RETRY_MAX_ATTEMPTS=3 UNITY_LICENSE_RETRY_DELAY_SECONDS=0 \
-  STUB_LOG_SEQUENCE="$MISSING_FIXTURE $GRANTED_FIXTURE" \
+  STUB_LOG_SEQUENCE="$MISSING_FIXTURE"$'\n'"$GRANTED_FIXTURE" \
   bash -c 'source "$STEPS_DIR/activate.sh"' 2>&1)
 check "the .ulf fallback falls back as before" "$OUT" "falling back to activating with the Unity account"
 check "and retries a missing licence file" "$OUT" "(attempt 1 of 3)"

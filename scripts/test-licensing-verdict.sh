@@ -208,6 +208,12 @@ check "a round trip with no activation fails on the activation half" \
   "$(lv_roundtrip_verdict personal "$FIXTURES/2020.3.49f1-personal-client-route-no-seat.log")" \
   "fail:no-activation"
 
+# A seat assigned and then overturned by a missing licence file still has to be
+# given back: failing the activation must not hide the leak.
+check "a seat assigned without a licence file and never returned is a leak" \
+  "$(lv_roundtrip_verdict personal "$WORK/exhausted.log")" \
+  "fail:seat-leaked"
+
 echo
 echo "Classification: environment failure is not a capability finding"
 check_eq "green control, green cell" "$(lv_classify pass pass)" "ok"

@@ -215,10 +215,22 @@ lv_return_verdict() {
 # uses, because activating and returning as two commands is not something a
 # user can do either.
 lv_roundtrip_verdict() {
-  local method="$1" log="$2" grant_verdict return_verdict
+  local method="$1" log="$2" grant_verdict return_verdict pattern seat_assigned=false
 
   grant_verdict="$(lv_grant_verdict "$method" "$log")"
   return_verdict="$(lv_return_verdict "$log")"
+
+  # Whether Unity took a seat is a separate question from whether activation
+  # ended usable: 6000.x can assign one and then fail to write the licence file
+  # (lv_grant_overturned), which fails the grant but still owes a return.
+  if [ "$grant_verdict" = 'pass' ]; then
+    seat_assigned=true
+  elif [ "$grant_verdict" = 'fail:no-licence' ]; then
+    pattern="$(lv_grant_pattern "$method" || true)"
+    if [ -n "$pattern" ] && grep -qE "$pattern" "$log"; then
+      seat_assigned=true
+    fi
+  fi
 
   if [ "$grant_verdict" = 'pass' ] && [ "$return_verdict" = 'pass' ]; then
     printf '%s' 'pass'
@@ -229,7 +241,7 @@ lv_roundtrip_verdict() {
   # it degrades every later run on the account, not just this one (#277) - and
   # until now it was not failed anywhere, because return_license.sh only ever
   # warns and the CLI exits 0 either way.
-  if [ "$grant_verdict" = 'pass' ] && [ "$return_verdict" != 'pass' ]; then
+  if [ "$seat_assigned" = true ] && [ "$return_verdict" != 'pass' ]; then
     printf '%s' "fail:seat-leaked(return=$return_verdict)"
     return 0
   fi
