@@ -48,7 +48,8 @@ $work = Join-Path ([IO.Path]::GetTempPath()) "windows-test-steps-$PID"
 # -logFile points (stdout for '-'), with $STUB_LOG_LINE appended, and writes the file
 # passed as -testResults when $STUB_WRITES_RESULTS is true, or names that file's
 # platform. Given -builtTestRunnerPath, it builds that "player" as a copy of
-# itself. Each launch appends its name and argv, one line, to $STUB_ARGV_LOG.
+# itself. Given -createProject, it creates that project's Packages/manifest.json.
+# Each launch appends its name and argv, one line, to $STUB_ARGV_LOG.
 $unityRoot = Join-Path $work 'unity'
 New-Item -ItemType Directory -Force -Path (Join-Path $unityRoot 'Editor') | Out-Null
 $stubExe = Join-Path $unityRoot 'Editor/Unity.exe'
@@ -65,6 +66,9 @@ while [ $# -gt 0 ]; do
   fi
   if [ "$1" = "-testResults" ] && { [ "$STUB_WRITES_RESULTS" = "true" ] || [[ "$2" == *"/$STUB_WRITES_RESULTS-results.xml" ]]; }; then
     echo '<test-run result="Passed" />' > "$2"
+  fi
+  if [ "$1" = "-createProject" ]; then
+    mkdir -p "$2/Packages" && echo '{"dependencies":{}}' > "$2/Packages/manifest.json"
   fi
   if [ "$1" = "-builtTestRunnerPath" ]; then
     mkdir -p "$(dirname "$2")" && cp "$0" "$2"
@@ -84,7 +88,7 @@ $caseNumber = 0
 # Dot-sources the step the way entrypoint.ps1 does, in a child scope so its
 # variables don't leak into the next case. Returns the step's exit code and output.
 function Invoke-TestStep {
-  param([string]$Platforms, [int]$ExitCode, [string]$WritesResults, [string]$LogLine = '')
+  param([string]$Platforms, [int]$ExitCode, [string]$WritesResults, [string]$LogLine = '', [switch]$PackageMode)
 
   $script:caseNumber++
   $workspace = Join-Path $work "workspace-$script:caseNumber"
@@ -104,7 +108,20 @@ function Invoke-TestStep {
   $Env:STUB_ARGV_LOG = Join-Path $workspace 'argv.log'
   $global:TEST_RUNNER_EXIT_CODE = $null
 
-  $output = & { . $step *>&1 | Out-String -Stream } | Out-String
+  # Package mode creates its TempProject in the current directory.
+  if ($PackageMode) {
+    $Env:PACKAGE_MODE = 'true'
+    $Env:PACKAGE_NAME = 'com.example.package'
+    Push-Location $workspace
+  }
+  try {
+    $output = & { . $step *>&1 | Out-String -Stream } | Out-String
+  } finally {
+    if ($PackageMode) {
+      Pop-Location
+      Remove-Item Env:PACKAGE_MODE, Env:PACKAGE_NAME
+    }
+  }
   return @{ ExitCode = $global:TEST_RUNNER_EXIT_CODE; Output = $output }
 }
 
@@ -189,9 +206,9 @@ foreach ($platforms in 'editmode', 'playmode', 'standalone', 'playmode;editmode;
   Test-EditorLaunchesWithoutGraphics $platforms
 }
 
-$Env:PACKAGE_MODE = 'true'
-$null = Invoke-TestStep -Platforms 'editmode' -ExitCode 0 -WritesResults 'true'
-Remove-Item Env:PACKAGE_MODE
+$result = Invoke-TestStep -Platforms 'editmode' -ExitCode 0 -WritesResults 'true' -PackageMode
+Check 'a package-mode run passes' $result.ExitCode 0
+Check 'package mode creates a project, then runs its tests' ((Get-EditorLaunches | ForEach-Object { if ($_ -like '*|-createProject|*') { 'create' } elseif ($_ -like '*|-runTests|*') { 'test' } }) -join ',') 'create,test'
 Test-EditorLaunchesWithoutGraphics 'package mode'
 
 Remove-Item -Recurse -Force $work
