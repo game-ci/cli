@@ -76,7 +76,7 @@ if ($Env:PACKAGE_MODE -eq 'true') {
   Write-Host "Creating an empty Unity project to add the package $($Env:PACKAGE_NAME) to."
   $TempProjectPath = Join-Path (Get-Location) 'TempProject'
 
-  Invoke-UnityLaunch -ExePath $UnityExePath -batchmode -createProject $TempProjectPath -quit | Out-Host
+  Invoke-UnityLaunch -ExePath $UnityExePath -batchmode -nographics -createProject $TempProjectPath -quit | Out-Host
 
   Write-Host 'Adding package to the temporary project''s dependencies and testables...'
   Write-Host ''
@@ -222,8 +222,10 @@ foreach ($Platform in $Platforms) {
   $MaxAttempts = if ($Env:UNITY_LICENSE_RETRY_MAX_ATTEMPTS) { [int]$Env:UNITY_LICENSE_RETRY_MAX_ATTEMPTS } else { 5 }
   $TransientPattern = 'TimeoutPolicy did not complete|Access token is unavailable|entitlement groups and 0 free entitlements|License activation has failed|No valid Unity Editor license found|License is not active'
 
+  # -nographics: a Windows container has no graphics device, and an Editor
+  # that starts without it aborts with "Failed to initialize unity graphics".
   for ($Attempt = 1; $Attempt -le $MaxAttempts; $Attempt++) {
-    Invoke-UnityLaunch -ExePath $UnityExePath -LogPath $LogPath -batchmode -projectPath $Env:UNITY_PROJECT_PATH @RunTestsArgs @CoverageFlags @CustomParametersArray
+    Invoke-UnityLaunch -ExePath $UnityExePath -LogPath $LogPath -batchmode -nographics -projectPath $Env:UNITY_PROJECT_PATH @RunTestsArgs @CoverageFlags @CustomParametersArray
     $TestExitCode = $LASTEXITCODE
     $LogContent = if (Test-Path $LogPath) { Get-Content $LogPath -Raw } else { '' }
 
