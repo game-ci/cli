@@ -48,12 +48,17 @@ $work = Join-Path ([IO.Path]::GetTempPath()) "windows-test-steps-$PID"
 # -logFile points (stdout for '-'), with $STUB_LOG_LINE appended, and writes the file
 # passed as -testResults when $STUB_WRITES_RESULTS is true, or names that file's
 # platform. Given -builtTestRunnerPath, it builds that "player" as a copy of
-# itself.
+# itself. Given -createProject, it creates that project's Packages/manifest.json.
+# Each launch appends its name and argv, one line, to $STUB_ARGV_LOG.
 $unityRoot = Join-Path $work 'unity'
 New-Item -ItemType Directory -Force -Path (Join-Path $unityRoot 'Editor') | Out-Null
 $stubExe = Join-Path $unityRoot 'Editor/Unity.exe'
 Set-Content -Path $stubExe -Value @'
 #!/usr/bin/env bash
+if [ -n "${STUB_ARGV_LOG:-}" ]; then
+  printf '%s|' "${0##*/}" "$@" >> "$STUB_ARGV_LOG"
+  echo >> "$STUB_ARGV_LOG"
+fi
 while [ $# -gt 0 ]; do
   if [ "$1" = "-logFile" ]; then
     line="Unity log from ${0##*/}${STUB_LOG_LINE:+: $STUB_LOG_LINE}"
@@ -61,6 +66,9 @@ while [ $# -gt 0 ]; do
   fi
   if [ "$1" = "-testResults" ] && { [ "$STUB_WRITES_RESULTS" = "true" ] || [[ "$2" == *"/$STUB_WRITES_RESULTS-results.xml" ]]; }; then
     echo '<test-run result="Passed" />' > "$2"
+  fi
+  if [ "$1" = "-createProject" ]; then
+    mkdir -p "$2/Packages" && echo '{"dependencies":{}}' > "$2/Packages/manifest.json"
   fi
   if [ "$1" = "-builtTestRunnerPath" ]; then
     mkdir -p "$(dirname "$2")" && cp "$0" "$2"
@@ -80,7 +88,7 @@ $caseNumber = 0
 # Dot-sources the step the way entrypoint.ps1 does, in a child scope so its
 # variables don't leak into the next case. Returns the step's exit code and output.
 function Invoke-TestStep {
-  param([string]$Platforms, [int]$ExitCode, [string]$WritesResults, [string]$LogLine = '')
+  param([string]$Platforms, [int]$ExitCode, [string]$WritesResults, [string]$LogLine = '', [switch]$PackageMode)
 
   $script:caseNumber++
   $workspace = Join-Path $work "workspace-$script:caseNumber"
@@ -97,9 +105,23 @@ function Invoke-TestStep {
   $Env:STUB_EXIT_CODE = "$ExitCode"
   $Env:STUB_WRITES_RESULTS = $WritesResults
   $Env:STUB_LOG_LINE = $LogLine
+  $Env:STUB_ARGV_LOG = Join-Path $workspace 'argv.log'
   $global:TEST_RUNNER_EXIT_CODE = $null
 
-  $output = & { . $step *>&1 | Out-String -Stream } | Out-String
+  # Package mode creates its TempProject in the current directory.
+  if ($PackageMode) {
+    $Env:PACKAGE_MODE = 'true'
+    $Env:PACKAGE_NAME = 'com.example.package'
+    Push-Location $workspace
+  }
+  try {
+    $output = & { . $step *>&1 | Out-String -Stream } | Out-String
+  } finally {
+    if ($PackageMode) {
+      Pop-Location
+      Remove-Item Env:PACKAGE_MODE, Env:PACKAGE_NAME
+    }
+  }
   return @{ ExitCode = $global:TEST_RUNNER_EXIT_CODE; Output = $output }
 }
 
@@ -108,6 +130,12 @@ function Get-Artifact {
   $path = Join-Path (Join-Path $work "workspace-$script:caseNumber") "artifacts/$Name"
   if (Test-Path $path) { return Get-Content -Raw $path }
   return ''
+}
+
+function Get-EditorLaunches {
+  $path = Join-Path (Join-Path $work "workspace-$script:caseNumber") 'argv.log'
+  if (-not (Test-Path $path)) { return @() }
+  return @(Get-Content $path | Where-Object { $_ -like 'Unity.exe|*' })
 }
 
 function Get-MatchCount {
@@ -160,6 +188,28 @@ Check 'a standalone player without results fails' $result.ExitCode 1
 
 $result = Invoke-TestStep -Platforms 'COMBINE_RESULTS' -ExitCode 0 -WritesResults 'false'
 Check 'COMBINE_RESULTS writes no results file and passes' $result.ExitCode 0
+
+Write-Host '== test.ps1 editor launches =='
+
+# A Windows container has no graphics device: an Editor started without
+# -nographics aborts with "Failed to initialize unity graphics" (unity-test-runner#356).
+function Test-EditorLaunchesWithoutGraphics {
+  param([string]$Name)
+  $launches = Get-EditorLaunches
+  Check "$Name starts the editor" ($launches.Count -gt 0) $true
+  $withGraphics = @($launches | Where-Object { $_ -notlike '*|-nographics|*' })
+  Check "$Name starts the editor without a graphics device" ($withGraphics -join "`n") ''
+}
+
+foreach ($platforms in 'editmode', 'playmode', 'standalone', 'playmode;editmode;COMBINE_RESULTS') {
+  $null = Invoke-TestStep -Platforms $platforms -ExitCode 0 -WritesResults 'true'
+  Test-EditorLaunchesWithoutGraphics $platforms
+}
+
+$result = Invoke-TestStep -Platforms 'editmode' -ExitCode 0 -WritesResults 'true' -PackageMode
+Check 'a package-mode run passes' $result.ExitCode 0
+Check 'package mode creates a project, then runs its tests' ((Get-EditorLaunches | ForEach-Object { if ($_ -like '*|-createProject|*') { 'create' } elseif ($_ -like '*|-runTests|*') { 'test' } }) -join ',') 'create,test'
+Test-EditorLaunchesWithoutGraphics 'package mode'
 
 Remove-Item -Recurse -Force $work
 
