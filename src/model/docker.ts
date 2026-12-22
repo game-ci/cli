@@ -282,7 +282,6 @@ class Docker {
       currentWorkDir,
       homeDir,
       cliDistPath,
-      runnerTempPath,
       sshAgent,
       sshPublicKeysDirectoryPath,
       gitPrivateToken,
