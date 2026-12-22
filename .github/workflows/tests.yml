@@ -182,6 +182,11 @@ jobs:
       - name: Test step grading tests (dist/platforms/windows)
         shell: pwsh
         run: ./scripts/test-windows-test-steps.ps1
+      # The return must carry the lease token the acquire printed, or the seat
+      # stays held until the lease expires (#365).
+      - name: Floating licence round trip tests (dist/platforms/windows)
+        shell: pwsh
+        run: ./scripts/test-windows-floating-license.ps1
       # How a licensing run's outcome is GRADED, tested against captured real
       # Unity logs. Every licensing incident in this repository was a grading
       # error rather than an activation error - "Activation complete." printed

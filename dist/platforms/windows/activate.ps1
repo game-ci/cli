@@ -164,9 +164,13 @@ elseif ($LicensingMethod -eq 'floating') {
 
   & $LicensingClientPath --acquire-floating | Out-File -FilePath license.txt -Encoding UTF8 # Note: using Out-File instead of redirection
 
-  $PARSEDFILE = Select-String -Path license.txt -Pattern '\".*?\"' | ForEach-Object { $_.Matches.Value -replace '"' }
-  $global:FLOATING_LICENSE = $($PARSEDFILE[1])
-  $global:FLOATING_LICENSE_TIMEOUT = $($PARSEDFILE[3])
+  # The client prints the lease as one line, AcquireFloatingLease state: ".."
+  # with token: ".." expires at: ".." (in local time: ".."), so every quoted
+  # value on a line is needed, not just its first.
+  $PARSEDFILE = Select-String -Path license.txt -Pattern '"[^"]*"' -AllMatches |
+    ForEach-Object { $_.Matches } | ForEach-Object { $_.Value -replace '"', '' }
+  $global:FLOATING_LICENSE = $PARSEDFILE[1]
+  $global:FLOATING_LICENSE_TIMEOUT = $PARSEDFILE[3]
 
   Write-Host "Acquired floating license: `"$FLOATING_LICENSE`" with timeout $FLOATING_LICENSE_TIMEOUT"
   # Store the exit code from the verify command
