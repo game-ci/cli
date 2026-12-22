@@ -15108,7 +15108,6 @@ class Docker {
       currentWorkDir,
       homeDir,
       cliDistPath,
-      runnerTempPath,
       sshAgent,
       sshPublicKeysDirectoryPath,
       gitPrivateToken,
@@ -15170,12 +15169,15 @@ class Docker {
       dockerShmSize,
       dockerIsolationMode,
       engineLaunchWrapper,
-      runTests
+      runTests,
+      runnerTempPath
     } = options;
     const isUnityDefaultFlow = !commands || engine === "unity";
     const wrappedCommands = engineLaunchWrapper && commands ? `${engineLaunchWrapper} ${commands}` : commands;
     const vs2022Path = "C:/Program Files/Microsoft Visual Studio";
     const vs2022Mount = isUnityDefaultFlow && fsSyncCompat.existsSync(vs2022Path) ? `  --volume="${vs2022Path}":"${vs2022Path}" \`` : "";
+    const githubHome = runnerTempPath ? path.join(runnerTempPath, "_github_home") : "";
+    const githubHomeMount = isUnityDefaultFlow && githubHome && fsSyncCompat.existsSync(githubHome) ? `  --volume="${githubHome}":"C:/githubhome" \`` : "";
     return [
       "docker run `",
       "  --rm `",
@@ -15189,6 +15191,7 @@ class Docker {
       resolveShmSize(dockerShmSize) ? `  --shm-size=${resolveShmSize(dockerShmSize)} \`` : "",
       dockerIsolationMode ? `  --isolation=${dockerIsolationMode} \`` : "",
       `  --volume="${currentWorkDir}":"c:${dockerWorkspacePath}" \``,
+      githubHomeMount,
       isUnityDefaultFlow ? `  --volume="${cliStoragePath}/registry-keys":"c:/registry-keys" \`` : "",
       isUnityDefaultFlow ? '  --volume="C:/Program Files (x86)/Microsoft Visual Studio":"C:/Program Files (x86)/Microsoft Visual Studio" `' : "",
       vs2022Mount,
@@ -269307,7 +269310,7 @@ class Cli2 {
     }).config("config", `default: .game-ci.yml`, (override) => {
       const configPath = override || defaultAbsolutePath;
       return this.loadConfig(configPath);
-    }).default("homeDir", this.homeDir).default("currentWorkDir", this.currentWorkDir).default("cliPath", this.cliPath).default("cliDistPath", this.cliDistPath).default("cliCommand", this.cliCommand).option("cliBuildRelease", {
+    }).default("homeDir", this.homeDir).default("runnerTempPath", process2.env.RUNNER_TEMP ?? "").default("currentWorkDir", this.currentWorkDir).default("cliPath", this.cliPath).default("cliDistPath", this.cliDistPath).default("cliCommand", this.cliCommand).option("cliBuildRelease", {
       description: "Internal: host CLI build release identity for remote builder downloads",
       type: "string",
       default: process2.env.GAME_CI_CLI_BUILD_RELEASE ?? "",
