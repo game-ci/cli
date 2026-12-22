@@ -15,9 +15,12 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
 $script:pass = 0
 $script:fail = 0
 
+# Several values never pass as one: -eq on an array would pass when any of
+# them matched, so a wrong second return would go unseen.
 function Check {
   param([string]$Name, $Actual, $Expected)
-  if ($Actual -eq $Expected) {
+  $Actual = @($Actual) -join "`n"
+  if ($Actual -ceq "$Expected") {
     Write-Host "  PASS $Name"
     $script:pass++
   } else {
