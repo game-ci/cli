@@ -11,6 +11,17 @@ describe('ValidateWindows', () => {
     expect(validate({ unityLicensingServer: 'http://license.example:8080' })).not.toThrow();
   });
 
+  it.each(['auto', 'floating'])('accepts a licensing server alone for the %s method', (unityLicensingMethod) => {
+    expect(validate({ unityLicensingServer: 'http://license.example:8080', unityLicensingMethod })).not.toThrow();
+  });
+
+  // These methods never contact the server, so it cannot stand in for the account.
+  it.each(['personal', 'serial', 'file'])('rejects a licensing server alone for the %s method', (unityLicensingMethod) => {
+    expect(validate({ unityLicensingServer: 'http://license.example:8080', unityLicensingMethod })).toThrow(
+      'unityEmail (UNITY_EMAIL) and unityPassword (UNITY_PASSWORD)',
+    );
+  });
+
   it('accepts an email and password without a licensing server', () => {
     expect(validate({ unityEmail: 'ci@example.com', unityPassword: 'secret' })).not.toThrow();
   });

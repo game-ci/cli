@@ -1,11 +1,16 @@
 import { fsSync as fs } from '../../../dependencies.ts';
 import type { Options } from '../../../dependencies.ts';
+import { UnityLicensingMethod } from '../../../model/unity/license/unity-licensing-method.ts';
+import { resolveLicensingMethod } from '../license/licensing-method.ts';
 
 class ValidateWindows {
   public static validate(options: Options) {
     const { targetPlatform, unityEmail, unityPassword, unityLicensingServer } = options;
     ValidateWindows.validateWindowsPlatformRequirements(targetPlatform);
-    if (!unityLicensingServer && (!unityEmail || !unityPassword)) {
+    // An explicit personal, serial or file method never contacts the server.
+    const canUseLicensingServer = ['', UnityLicensingMethod.Floating].includes(resolveLicensingMethod(options));
+    const hasLicensingServer = canUseLicensingServer && Boolean(unityLicensingServer);
+    if (!hasLicensingServer && (!unityEmail || !unityPassword)) {
       throw new Error(String.dedent`
         A Unity licensing server, or a Unity email and password, must be set for Windows based builds to authenticate the license.
 

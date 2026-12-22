@@ -265553,12 +265553,16 @@ init_dependencies();
 
 // src/logic/unity/platform-validation/validate-windows.ts
 init_dependencies();
+init_unity_licensing_method();
+init_licensing_method();
 
 class ValidateWindows {
   static validate(options) {
     const { targetPlatform, unityEmail, unityPassword, unityLicensingServer } = options;
     ValidateWindows.validateWindowsPlatformRequirements(targetPlatform);
-    if (!unityLicensingServer && (!unityEmail || !unityPassword)) {
+    const canUseLicensingServer = ["", UnityLicensingMethod.Floating].includes(resolveLicensingMethod(options));
+    const hasLicensingServer = canUseLicensingServer && Boolean(unityLicensingServer);
+    if (!hasLicensingServer && (!unityEmail || !unityPassword)) {
       throw new Error(String.dedent`
         A Unity licensing server, or a Unity email and password, must be set for Windows based builds to authenticate the license.
 
