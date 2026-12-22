@@ -15,8 +15,11 @@ describe('ValidateWindows', () => {
     expect(validate({ unityEmail: 'ci@example.com', unityPassword: 'secret' })).not.toThrow();
   });
 
-  it('rejects an email without a password', () => {
-    expect(validate({ unityEmail: 'ci@example.com' })).toThrow('unityLicensingServer (UNITY_LICENSING_SERVER)');
+  it.each([
+    ['an email without a password', { unityEmail: 'ci@example.com' }],
+    ['a password without an email', { unityPassword: 'secret' }],
+  ])('rejects %s', (_case, licence) => {
+    expect(validate(licence)).toThrow('unityLicensingServer (UNITY_LICENSING_SERVER)');
   });
 
   it('names both ways to authenticate when neither is set', () => {
