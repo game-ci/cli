@@ -3,13 +3,13 @@ import type { Options } from '../../../dependencies.ts';
 
 class ValidateWindows {
   public static validate(options: Options) {
-    const { targetPlatform, unityEmail, unityPassword } = options;
+    const { targetPlatform, unityEmail, unityPassword, unityLicensingServer } = options;
     ValidateWindows.validateWindowsPlatformRequirements(targetPlatform);
-    if (!unityEmail || !unityPassword) {
+    if (!unityLicensingServer && (!unityEmail || !unityPassword)) {
       throw new Error(String.dedent`
-        Unity email and password must be set for Windows based builds to authenticate the license.
+        A Unity licensing server, or a Unity email and password, must be set for Windows based builds to authenticate the license.
 
-        Please make sure to set the unityEmail (UNITY_EMAIL) and unityPassword (UNITY_PASSWORD) parameters.
+        Please make sure to set the unityLicensingServer (UNITY_LICENSING_SERVER) parameter, or the unityEmail (UNITY_EMAIL) and unityPassword (UNITY_PASSWORD) parameters.
       `);
     }
   }
