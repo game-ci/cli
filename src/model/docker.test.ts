@@ -587,18 +587,27 @@ describe("Docker", () => {
       }
     };
 
-    it("mounts $RUNNER_TEMP/_github_home at C:/githubhome when it exists", () => {
+    it("mounts $RUNNER_TEMP/_github_home read-only at C:/githubhome when it exists", () => {
       withRunnerTemp((runnerTempPath) => {
         const githubHome = path.join(runnerTempPath, "_github_home");
         fs.mkdirSync(githubHome);
 
-        expect(windowsCommand({ runnerTempPath })).toContain(`--volume="${githubHome}":"C:/githubhome"`);
+        expect(windowsCommand({ runnerTempPath })).toContain(`--volume="${githubHome}":"C:/githubhome:ro"`);
       });
     });
 
     it("mounts nothing at C:/githubhome when $RUNNER_TEMP/_github_home does not exist", () => {
       withRunnerTemp((runnerTempPath) => {
         expect(windowsCommand({ runnerTempPath })).not.toContain("C:/githubhome");
+      });
+    });
+
+    // Activating and returning a licence resolve no packages.
+    it.each(["activateOnly", "returnLicenseOnly"])("mounts nothing at C:/githubhome for %s", (licenseOnly) => {
+      withRunnerTemp((runnerTempPath) => {
+        fs.mkdirSync(path.join(runnerTempPath, "_github_home"));
+
+        expect(windowsCommand({ runnerTempPath, [licenseOnly]: true })).not.toContain("C:/githubhome");
       });
     });
 

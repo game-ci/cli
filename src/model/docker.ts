@@ -382,6 +382,8 @@ class Docker {
       engineLaunchWrapper,
       runTests,
       runnerTempPath,
+      activateOnly,
+      returnLicenseOnly,
     } = options as Options & { commands?: string };
 
     // Same "don't force Unity's flow onto a non-Unity engine" fix as
@@ -412,11 +414,13 @@ class Docker {
     // entrypoint.ps1 copies .upmconfig.toml from C:/githubhome, so a workflow
     // can hand private UPM registry credentials to the container by writing
     // the file to $RUNNER_TEMP/_github_home. Mounted only when that folder
-    // exists: Docker cannot bind a source path that does not.
+    // exists, as Docker cannot bind a source path that does not, and read-only,
+    // as the container only copies from it. Licence-only runs resolve no
+    // packages, so they are not given the credentials.
     const githubHome = runnerTempPath ? path.join(runnerTempPath, "_github_home") : "";
     const githubHomeMount =
-      isUnityDefaultFlow && githubHome && fs.existsSync(githubHome)
-        ? `  --volume="${githubHome}":"C:/githubhome" \``
+      isUnityDefaultFlow && !activateOnly && !returnLicenseOnly && githubHome && fs.existsSync(githubHome)
+        ? `  --volume="${githubHome}":"C:/githubhome:ro" \``
         : "";
 
     // Note: the equals sign (=) is needed in Powershell.

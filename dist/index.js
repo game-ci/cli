@@ -15170,14 +15170,16 @@ class Docker {
       dockerIsolationMode,
       engineLaunchWrapper,
       runTests,
-      runnerTempPath
+      runnerTempPath,
+      activateOnly,
+      returnLicenseOnly
     } = options;
     const isUnityDefaultFlow = !commands || engine === "unity";
     const wrappedCommands = engineLaunchWrapper && commands ? `${engineLaunchWrapper} ${commands}` : commands;
     const vs2022Path = "C:/Program Files/Microsoft Visual Studio";
     const vs2022Mount = isUnityDefaultFlow && fsSyncCompat.existsSync(vs2022Path) ? `  --volume="${vs2022Path}":"${vs2022Path}" \`` : "";
     const githubHome = runnerTempPath ? path.join(runnerTempPath, "_github_home") : "";
-    const githubHomeMount = isUnityDefaultFlow && githubHome && fsSyncCompat.existsSync(githubHome) ? `  --volume="${githubHome}":"C:/githubhome" \`` : "";
+    const githubHomeMount = isUnityDefaultFlow && !activateOnly && !returnLicenseOnly && githubHome && fsSyncCompat.existsSync(githubHome) ? `  --volume="${githubHome}":"C:/githubhome:ro" \`` : "";
     return [
       "docker run `",
       "  --rm `",
