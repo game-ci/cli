@@ -283,6 +283,19 @@ describe("Cli env var option mapping", () => {
     }
   });
 
+  // GitHub's runner sets RUNNER_TEMP; Windows containers read the workflow's
+  // .upmconfig.toml from its _github_home folder (#367).
+  it("populates runnerTempPath from the runner's RUNNER_TEMP env var", async () => {
+    const tempDir = await makeProjectDir();
+    try {
+      const options = await withEnv({ RUNNER_TEMP: "D:/a/_temp" }, () => parseOptions(tempDir));
+
+      expect(options.runnerTempPath).toBe("D:/a/_temp");
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
   // The thin wrappers (unity-builder, unity-test-runner, unity-activate)
   // spawn this CLI as a host child process that inherits the workflow
   // environment, so GAME_CI_* is how a workflow reaches an option the
