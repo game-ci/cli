@@ -1018,6 +1018,13 @@ MISSING_FIXTURE="$FIXTURES/6000.x-personal-client-route-seat-assigned-license-fi
 GRANTED_FIXTURE="$FIXTURES/personal-client-route-seat-assigned.log"
 NO_SEAT_FIXTURE="$FIXTURES/2020.3.49f1-personal-client-route-no-seat.log"
 
+# The "granted" cases pass on an empty log too (no failure line means ok), so
+# they only mean something if the fixture really records an assignment.
+check "the granted fixture records a seat assignment" \
+  "$(grep -v '^#' "$GRANTED_FIXTURE" 2>/dev/null)" "Status: [200] ASSIGN_SEAT"
+check "and so does the licence-file-missing one" \
+  "$(grep -v '^#' "$MISSING_FIXTURE" 2>/dev/null)" "Status: [200] ASSIGN_SEAT"
+
 cat > "$WORK/Unity.Licensing.Client" <<'STUB'
 #!/usr/bin/env bash
 if [ "$1" = "--help" ]; then

@@ -108,7 +108,6 @@ if ($LicensingMethod -eq 'file') {
       $ActivationText -imatch "Machine bindings don't match") {
     Write-Host "##[warning] The license file's machine binding doesn't match this machine - falling back to activating with the Unity account (UNITY_EMAIL/UNITY_PASSWORD) instead."
 
-    $SeatAssigned = $false
     for ($Attempt = 1; $Attempt -le $MaxAttempts; $Attempt++) {
       $ActivationOutput = & $LicensingClientPath @(Get-UnityLicensingPersonalFlags) `
                                                  --username $Env:UNITY_EMAIL `
@@ -135,7 +134,10 @@ if ($LicensingMethod -eq 'file') {
         if ($PersonalOutcome -eq 'ok') { break }
 
         $global:UNITY_EXIT_CODE = 1
-        if ($PersonalOutcome -eq 'license-file-missing') { $SeatAssigned = $true }
+        # Unity assigned a seat but wrote no licence file. Publish the return
+        # marker now, before the retry wait, so the seat is owed back from the
+        # moment it is taken rather than only once the loop ends.
+        if ($PersonalOutcome -eq 'license-file-missing') { $Env:GAME_CI_ACTIVATED_VIA = 'personal' }
 
         if ($PersonalOutcome -eq 'license-file-missing' -and $Attempt -lt $MaxAttempts) {
           $CurrentRetryDelay = Get-UnityLicenseRetryDelay -Attempt $Attempt
@@ -166,11 +168,12 @@ if ($LicensingMethod -eq 'file') {
     }
 
     # Consumed by Get-UnityLicenseReturnStrategy (licensing_method.ps1).
-    # Also set when the fallback failed after Unity assigned a seat but wrote
-    # no licence file: entrypoint.ps1 runs return_license.ps1 in a finally
-    # block whatever activation's outcome, and without the marker an explicit
-    # `file` method resolves to "nothing to return", so the seat would leak.
-    if ($global:UNITY_EXIT_CODE -eq 0 -or $SeatAssigned) {
+    # Also set, inside the loop above, when the fallback failed after Unity
+    # assigned a seat but wrote no licence file: entrypoint.ps1 runs
+    # return_license.ps1 in a finally block whatever activation's outcome, and
+    # without the marker an explicit `file` method resolves to "nothing to
+    # return", so the seat would leak.
+    if ($global:UNITY_EXIT_CODE -eq 0) {
       $Env:GAME_CI_ACTIVATED_VIA = 'personal'
     }
   }
