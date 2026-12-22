@@ -382,6 +382,7 @@ class Docker {
       dockerIsolationMode,
       engineLaunchWrapper,
       runTests,
+      runnerTempPath,
     } = options as Options & { commands?: string };
 
     // Same "don't force Unity's flow onto a non-Unity engine" fix as
@@ -409,6 +410,16 @@ class Docker {
     const vs2022Mount =
       isUnityDefaultFlow && fs.existsSync(vs2022Path) ? `  --volume="${vs2022Path}":"${vs2022Path}" \`` : "";
 
+    // entrypoint.ps1 copies .upmconfig.toml from C:/githubhome, so a workflow
+    // can hand private UPM registry credentials to the container by writing
+    // the file to $RUNNER_TEMP/_github_home. Mounted only when that folder
+    // exists: Docker cannot bind a source path that does not.
+    const githubHome = runnerTempPath ? path.join(runnerTempPath, "_github_home") : "";
+    const githubHomeMount =
+      isUnityDefaultFlow && githubHome && fs.existsSync(githubHome)
+        ? `  --volume="${githubHome}":"C:/githubhome" \``
+        : "";
+
     // Note: the equals sign (=) is needed in Powershell.
     // Note: homedir is currently not configured for windows (yet).
     return [
@@ -424,6 +435,7 @@ class Docker {
       resolveShmSize(dockerShmSize) ? `  --shm-size=${resolveShmSize(dockerShmSize)} \`` : "",
       dockerIsolationMode ? `  --isolation=${dockerIsolationMode} \`` : "",
       `  --volume="${currentWorkDir}":"c:${dockerWorkspacePath}" \``,
+      githubHomeMount,
       isUnityDefaultFlow ? `  --volume="${cliStoragePath}/registry-keys":"c:/registry-keys" \`` : "",
       isUnityDefaultFlow
         ? '  --volume="C:/Program Files (x86)/Microsoft Visual Studio":"C:/Program Files (x86)/Microsoft Visual Studio" `'

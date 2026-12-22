@@ -340,6 +340,7 @@ export class Cli {
         return this.loadConfig(configPath);
       })
       .default("homeDir", this.homeDir)
+      .default("runnerTempPath", process.env.RUNNER_TEMP ?? "")
       .default("currentWorkDir", this.currentWorkDir)
       .default("cliPath", this.cliPath)
       .default("cliDistPath", this.cliDistPath)
