@@ -92,6 +92,7 @@ function Invoke-ActivateThenReturn {
   $output = & pwsh -NoProfile -NonInteractive -Command "$Invocation '$activate'; $Invocation '$return'" 2>&1 | Out-String
   return @{
     Output = $output
+    ExitCode = $LASTEXITCODE
     Launches = @(if (Test-Path $argvLog) { Get-Content $argvLog })
   }
 }
@@ -105,6 +106,7 @@ foreach ($set in $sets) {
   Write-Host "== $($set.Name) set =="
   $run = Invoke-ActivateThenReturn -ScriptsDir $set.Dir -Invocation $set.Invocation
 
+  Check "$($set.Name): activation and return exit cleanly" $run.ExitCode 0
   Check "$($set.Name): activation completes" ($run.Output -match 'Activation complete\.') $true
   Check "$($set.Name): reports the lease token and its expiry" `
   ($run.Output -split '\r?\n' | Where-Object { $_ -like 'Acquired floating license:*' }) `
