@@ -1109,25 +1109,39 @@ exit 1
 STUB
 chmod +x "$WORK/unity-editor"
 
-: > "$ARGV_LOG"
-OUT=$(run_step UNITY_LICENSE="<License/>" UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
-  UNITY_LICENSE_RETRY_MAX_ATTEMPTS=3 UNITY_LICENSE_RETRY_DELAY_SECONDS=0 \
-  STUB_LOG_SEQUENCE="$MISSING_FIXTURE"$'\n'"$GRANTED_FIXTURE" \
-  bash -c 'source "$STEPS_DIR/activate.sh"' 2>&1)
-check "the .ulf fallback falls back as before" "$OUT" "falling back to activating with the Unity account"
-check "and retries a missing licence file" "$OUT" "(attempt 1 of 3)"
-check_eq "and the client runs again" "$(grep -c '^CLIENT' "$ARGV_LOG")" "2"
-check "and succeeds" "$OUT" "Activation complete."
+# mac/steps/activate.sh runs the editor at its Unity Hub path rather than from
+# PATH, so a function with that absolute name stands in for it: bash allows
+# slashes in function names, and a function wins over the (absent) file.
+MAC_EDITOR_SHIM='function /Applications/Unity/Hub/Editor/stub/Unity.app/Contents/MacOS/Unity { unity-editor "$@"; }'
 
-: > "$ARGV_LOG"
-OUT=$(run_step UNITY_LICENSE="<License/>" UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
-  UNITY_LICENSE_RETRY_MAX_ATTEMPTS=3 UNITY_LICENSE_RETRY_DELAY_SECONDS=0 \
-  STUB_LOG_SEQUENCE="$NO_SEAT_FIXTURE" \
-  bash -c 'source "$STEPS_DIR/activate.sh"' 2>&1)
-STATUS=$?
-check_eq "the .ulf fallback does not retry no seat at all" "$(grep -c '^CLIENT' "$ARGV_LOG")" "1"
-check "and fails with its own error" "$OUT" "The fallback processed the activation request but assigned no seat."
-check_failed "and exits non-zero" "$STATUS"
+for PLATFORM in ubuntu mac; do
+  PLATFORM_STEPS="$REPO_ROOT/dist/platforms/$PLATFORM/steps"
+  SHIM=""
+  [ "$PLATFORM" = mac ] && SHIM="$MAC_EDITOR_SHIM"
+
+  : > "$ARGV_LOG"
+  OUT=$(run_step UNITY_LICENSE="<License/>" UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
+    UNITY_LICENSE_RETRY_MAX_ATTEMPTS=3 UNITY_LICENSE_RETRY_DELAY_SECONDS=0 UNITY_VERSION=stub \
+    STEPS_DIR="$PLATFORM_STEPS" STUB_LOG_SEQUENCE="$MISSING_FIXTURE"$'\n'"$GRANTED_FIXTURE" \
+    bash -c "$SHIM"'
+source "$STEPS_DIR/activate.sh"' 2>&1)
+  check "$PLATFORM: the .ulf fallback falls back as before" "$OUT" "falling back to activating with the Unity account"
+  check_eq "$PLATFORM: after the editor refused the .ulf" "$(grep -c '^EDITOR' "$ARGV_LOG")" "1"
+  check "$PLATFORM: and retries a missing licence file" "$OUT" "(attempt 1 of 3)"
+  check_eq "$PLATFORM: and the client runs again" "$(grep -c '^CLIENT' "$ARGV_LOG")" "2"
+  check "$PLATFORM: and succeeds" "$OUT" "Activation complete."
+
+  : > "$ARGV_LOG"
+  OUT=$(run_step UNITY_LICENSE="<License/>" UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
+    UNITY_LICENSE_RETRY_MAX_ATTEMPTS=3 UNITY_LICENSE_RETRY_DELAY_SECONDS=0 UNITY_VERSION=stub \
+    STEPS_DIR="$PLATFORM_STEPS" STUB_LOG_SEQUENCE="$NO_SEAT_FIXTURE" \
+    bash -c "$SHIM"'
+source "$STEPS_DIR/activate.sh"' 2>&1)
+  STATUS=$?
+  check_eq "$PLATFORM: the .ulf fallback does not retry no seat at all" "$(grep -c '^CLIENT' "$ARGV_LOG")" "1"
+  check "$PLATFORM: and fails with its own error" "$OUT" "The fallback processed the activation request but assigned no seat."
+  check_failed "$PLATFORM: and exits non-zero" "$STATUS"
+done
 
 # The classifier itself, against each fixture's log lines. The '#' headers are
 # stripped first: they describe the failure in Unity's own words, so they
