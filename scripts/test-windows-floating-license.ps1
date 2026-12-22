@@ -86,6 +86,9 @@ function Invoke-ActivateThenReturn {
   Remove-Item $argvLog -ErrorAction SilentlyContinue
   $activate = Join-Path $ScriptsDir 'activate.ps1'
   $return = Join-Path $ScriptsDir 'return_license.ps1'
+  # Doubled apostrophes keep a checkout path with one inside its quotes.
+  $activate = $activate.Replace("'", "''")
+  $return = $return.Replace("'", "''")
   $output = & pwsh -NoProfile -NonInteractive -Command "$Invocation '$activate'; $Invocation '$return'" 2>&1 | Out-String
   return @{
     Output = $output
