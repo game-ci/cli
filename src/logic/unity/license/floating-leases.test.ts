@@ -9,8 +9,8 @@ let cliStoragePath: string;
 const optionsFor = (options: Record<string, string> = {}) =>
   ({ cliStoragePath, currentWorkDir: '/work/one', unityLicensingServer: 'http://ls:8080', ...options }) as any;
 
-const record = (options: any, contents: string) =>
-  fs.appendFileSync(path.join(FloatingLeases.prepare(options), FloatingLeases.fileName), contents);
+const record = (options: any, ...leases: string[]) =>
+  leases.forEach((lease) => fs.writeFileSync(path.join(FloatingLeases.prepare(options), lease), ''));
 
 describe('FloatingLeases', () => {
   beforeEach(() => {
@@ -25,8 +25,8 @@ describe('FloatingLeases', () => {
     expect(FloatingLeases.read(optionsFor())).toEqual([]);
   });
 
-  it('reads every recorded lease once, whichever platform wrote it', () => {
-    record(optionsFor(), 'lease-one\r\nlease-two\n\nlease-one\n');
+  it('reads every recorded lease', () => {
+    record(optionsFor(), 'lease-one', 'lease-two');
 
     expect(FloatingLeases.read(optionsFor())).toEqual(['lease-one', 'lease-two']);
   });
@@ -35,21 +35,23 @@ describe('FloatingLeases', () => {
     ['working directory', { currentWorkDir: '/work/two' }],
     ['licence server', { unityLicensingServer: 'http://other:8080' }],
   ])('keeps leases of another %s apart', (_difference, difference) => {
-    record(optionsFor(), 'lease-one\n');
+    record(optionsFor(), 'lease-one');
 
     expect(FloatingLeases.read(optionsFor(difference))).toEqual([]);
   });
 
-  it('forgets a returned lease and keeps the others', () => {
-    record(optionsFor(), 'lease-one\nlease-two\n');
+  it('forgets a returned lease and keeps the others, also one recorded during the return', () => {
+    record(optionsFor(), 'lease-one', 'lease-two');
+    const beforeReturn = FloatingLeases.read(optionsFor());
+    record(optionsFor(), 'lease-three');
 
-    FloatingLeases.forget(optionsFor(), 'lease-one');
+    FloatingLeases.forget(optionsFor(), beforeReturn[0]);
 
-    expect(FloatingLeases.read(optionsFor())).toEqual(['lease-two']);
+    expect(FloatingLeases.read(optionsFor())).toEqual(['lease-three', 'lease-two']);
   });
 
   it('leaves no file behind when the last lease is returned', () => {
-    record(optionsFor(), 'lease-one\n');
+    record(optionsFor(), 'lease-one');
 
     FloatingLeases.forget(optionsFor(), 'lease-one');
 

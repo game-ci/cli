@@ -100,14 +100,17 @@ mask_floating_license_output() {
 }
 
 # Keeps the lease for a later `game-ci return-license`: that is another
-# process, and usually another container, with no other way to know the id. The
-# CLI sets FLOATING_LEASES_FILE only when it activates without building (see
-# src/logic/unity/license/floating-leases.ts).
+# process, and usually another container, with no other way to know the id. Each
+# lease is an empty file named after its id. The CLI sets FLOATING_LEASES_DIR
+# only when it activates without building (see
+# src/logic/unity/license/floating-leases.ts). Fails when it cannot.
 record_floating_license() {
-  [ -n "${FLOATING_LEASES_FILE:-}" ] || return 0
+  [ -n "${FLOATING_LEASES_DIR:-}" ] || return 0
 
-  if [ -z "$FLOATING_LICENSE" ] || ! printf '%s\n' "$FLOATING_LICENSE" >> "$FLOATING_LEASES_FILE"; then
-    echo "::warning::Could not record the floating license, so 'game-ci return-license' cannot return it. The seat stays held until the lease expires."
+  # Bash's own message for a failed redirect names the file, so the whole id.
+  if [ -z "$FLOATING_LICENSE" ] || ! { : > "$FLOATING_LEASES_DIR/$FLOATING_LICENSE"; } 2> /dev/null; then
+    echo "::error::Could not record the floating license, so 'game-ci return-license' would not be able to return it."
+    return 1
   fi
 }
 

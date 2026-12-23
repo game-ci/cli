@@ -90,7 +90,7 @@ describe('ReturnLicenseCommand', () => {
     let floatingOptions: any;
 
     const activated = (...leases: string[]) =>
-      fs.writeFileSync(path.join(FloatingLeases.prepare(floatingOptions), FloatingLeases.fileName), leases.join('\n'));
+      leases.forEach((lease) => fs.writeFileSync(path.join(FloatingLeases.prepare(floatingOptions), lease), ''));
 
     beforeEach(() => {
       cliStoragePath = fs.mkdtempSync(path.join(os.tmpdir(), 'return-license-'));

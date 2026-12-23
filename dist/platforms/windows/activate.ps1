@@ -172,7 +172,10 @@ elseif ($LicensingMethod -eq 'floating') {
 
   if ($global:UNITY_EXIT_CODE -eq 0) {
     Write-Host "Acquired floating license: `"$(Get-MaskedFloatingLicense $global:FLOATING_LICENSE)`" with timeout $($global:FLOATING_LICENSE_TIMEOUT)"
-    Save-FloatingLicense $global:FLOATING_LICENSE
+    if (-not (Save-FloatingLicense $global:FLOATING_LICENSE)) {
+      $global:UNITY_EXIT_CODE = 1
+      Undo-FloatingLicense -ClientPath $LicensingClientPath -Output (Get-Content license.txt | Out-String)
+    }
   } else {
     Undo-FloatingLicense -ClientPath $LicensingClientPath -Output (Get-Content license.txt | Out-String)
   }

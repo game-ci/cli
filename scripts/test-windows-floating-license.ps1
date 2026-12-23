@@ -89,7 +89,7 @@ exit 0
     'UNITY_LICENSING_METHOD', 'UNITY_SERIAL', 'UNITY_LICENSE', 'UNITY_LICENSE_FILE',
     'UNITY_LICENSING_SERVER', 'UNITY_EMAIL', 'UNITY_PASSWORD', 'GAME_CI_ACTIVATED_VIA',
     'UNITY_LICENSE_RETRY_DELAY_SECONDS', 'UNITY_LICENSE_RETRY_MAX_ATTEMPTS', 'STEPS_DIR',
-    'FLOATING_LICENSE', 'FLOATING_LEASES_FILE', 'STUB_REFUSE', 'ACTIVATE_ONLY', 'RETURN_LICENSE_ONLY'
+    'FLOATING_LICENSE', 'FLOATING_LEASES_DIR', 'STUB_REFUSE', 'ACTIVATE_ONLY', 'RETURN_LICENSE_ONLY'
   )
   foreach ($name in $licenseVars) {
     Remove-Item "Env:$name" -ErrorAction SilentlyContinue
@@ -158,29 +158,33 @@ exit 0
     }
   }
 
-  $leasesFile = Join-Path $work 'leases'
+  $leasesDir = Join-Path $work 'leases'
   foreach ($set in $sets) {
     Write-Host "== $($set.Name) set, activate and return-license =="
     $activate = { param($Environment) Invoke-Step $set 'activate.ps1' 'UNITY_EXIT_CODE' $Environment }
     $return = { param($Environment) Invoke-Step $set 'return_license.ps1' 'UNITY_LICENSE_RETURN_EXIT_CODE' $Environment }
 
-    Remove-Item $leasesFile -ErrorAction SilentlyContinue
-    $run = & $activate @{ FLOATING_LEASES_FILE = $leasesFile }
-    Check "$($set.Name): records the lease it acquired" (Get-Content $leasesFile) $token
+    Remove-Item -Recurse $leasesDir -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory $leasesDir | Out-Null
+    $run = & $activate @{ FLOATING_LEASES_DIR = $leasesDir }
+    Check "$($set.Name): records the lease it acquired" (Get-ChildItem -Name $leasesDir) $token
 
-    $run = & $activate @{ FLOATING_LEASES_FILE = (Join-Path $work 'missing/leases') }
-    Check "$($set.Name): reports a lease it cannot record" $run.Output.Contains('::warning::Could not record the floating license') $true
+    $run = & $activate @{ FLOATING_LEASES_DIR = (Join-Path $work 'missing') }
+    Check "$($set.Name): an activation that cannot record its lease fails" $run.ExitCode 1
+    Check "$($set.Name): and says why" $run.Output.Contains('::error::Could not record the floating license') $true
+    Check "$($set.Name): and hands the lease back" $run.Launches "--acquire-floating|`n--return-floating|$token|"
+    Check "$($set.Name): without the whole token" $run.Output.Contains($token) $false
 
-    Remove-Item $leasesFile
-    $run = & $activate @{ FLOATING_LEASES_FILE = $leasesFile; STUB_REFUSE = '--acquire-floating' }
+    Remove-Item (Join-Path $leasesDir $token)
+    $run = & $activate @{ FLOATING_LEASES_DIR = $leasesDir; STUB_REFUSE = '--acquire-floating' }
     Check "$($set.Name): a refused activation fails" $run.ExitCode 13
     Check "$($set.Name): and says why" $run.Output.Contains('Refused --acquire-floating') $true
-    Check "$($set.Name): and claims no lease" ($run.Output.Contains('Acquired floating license') -or (Test-Path $leasesFile)) $false
+    Check "$($set.Name): and claims no lease" ($run.Output.Contains('Acquired floating license') -or (Get-ChildItem $leasesDir)) $false
 
-    $run = & $activate @{ FLOATING_LEASES_FILE = $leasesFile; STUB_REFUSE = 'licence' }
+    $run = & $activate @{ FLOATING_LEASES_DIR = $leasesDir; STUB_REFUSE = 'licence' }
     Check "$($set.Name): an activation that fails after the lease was granted fails" $run.ExitCode 13
     Check "$($set.Name): and hands the lease back" $run.Launches "--acquire-floating|`n--return-floating|$token|"
-    Check "$($set.Name): and records none" (Test-Path $leasesFile) $false
+    Check "$($set.Name): and records none" (Get-ChildItem -Name $leasesDir) ''
     Check "$($set.Name): without the whole token" $run.Output.Contains($token) $false
 
     $run = & $return @{ FLOATING_LICENSE = $token }
