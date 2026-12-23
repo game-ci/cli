@@ -92,3 +92,4 @@ export { configureOrchestratorOptions } from './orchestrator-options-plugin';
 export { createProviderAdapter } from './provider-adapter';
 export { default as Orchestrator } from '../model/orchestrator/orchestrator';
 export { ImageTag } from '../model/image-tag';
+export { checkUnityAssemblies, type CompilerCheck } from './compiler-check';

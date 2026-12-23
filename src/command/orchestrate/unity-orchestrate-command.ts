@@ -20,9 +20,17 @@ import { OrchestrateBuildOptions } from '../../command-options/orchestrate-build
  */
 export class UnityOrchestrateCommand extends CommandBase implements CommandInterface {
   public async execute(options: YargsArguments): Promise<boolean> {
-    const { Orchestrator, ImageTag, createBuildParametersFromCliOptions } = await import(
+    const { Orchestrator, ImageTag, createBuildParametersFromCliOptions, checkUnityAssemblies } = await import(
       '@game-ci/orchestrator/cli-plugin'
     );
+    if (options.compileOnly === true) {
+      return checkUnityAssemblies({
+        projectPath: String(options.projectPath || '.'),
+        compilerPath: String(options.compilerPath || ''),
+        responses: (options.compileResponse as string[]) || [],
+      });
+    }
+
     const buildParameters = createBuildParametersFromCliOptions(options);
     const baseImage = new ImageTag(buildParameters);
 

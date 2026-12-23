@@ -21,6 +21,20 @@ import { IOptions } from './options-interface.ts';
 export class OrchestrateBuildOptions implements IOptions {
   public static async configure(yargs: YargsInstance): Promise<void> {
     yargs
+      .option('compileOnly', {
+        description: 'Run local C# response files without Unity, provider startup or a player build',
+        type: 'boolean',
+        default: false,
+      })
+      .option('compilerPath', {
+        description: 'Trusted Roslyn csc.dll or executable for --compileOnly, relative to the project',
+        type: 'string',
+      })
+      .option('compileResponse', {
+        description: 'Trusted Unity Bee assembly response files in dependency order for --compileOnly',
+        type: 'string',
+        array: true,
+      })
       .option('targetPlatform', {
         description: 'The platform to build your project for. Defaults to StandaloneLinux64.',
         type: 'string',
