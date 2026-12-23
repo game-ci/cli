@@ -48,9 +48,20 @@ game-ci orchestrate --providerStrategy local-docker
 
 ## Faster local Unity jobs
 
-Use [versioned Library generations](docs/unity-library-generations.md) to retain
-imports, Bee and shader caches across runs. For jobs that only validate C#,
-[run the compiler directly](docs/unity-compiler-checks.md). Both are opt-in.
+**Fresh hosted worker?** Keep the standard build above. A local cache will
+disappear with that worker. Use your CI or cloud provider's storage for reuse.
+
+**Same trusted machine and checkout?** Save the last two Unity Library
+generations, including Bee and shader data, with one option.
+
+```bash
+game-ci build ./my-project --target-platform StandaloneLinux64 --library-cache-policy retained
+```
+
+Use `rotate` for a dedicated job that can move the Library away when done.
+Use `off` to override an inherited preset without clearing any files. See
+[cache choices](docs/unity-library-generations.md) for trust boundaries and
+custom stores. When a job only checks C# edits, [run the compiler directly](docs/unity-compiler-checks.md).
 
 ## GitHub Action
 

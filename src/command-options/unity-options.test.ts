@@ -9,6 +9,21 @@ const parserFor = (argv: string[]) =>
     });
 
 describe('UnityOptions', () => {
+  it('allows a job to override an inherited Library preset', async () => {
+    const before = process.env.GAME_CI_LIBRARY_CACHE_POLICY;
+    process.env.GAME_CI_LIBRARY_CACHE_POLICY = 'retained';
+    try {
+      for (const [args, expected] of [[[], 'retained'], [['--library-cache-policy','off'], 'off']] as const) {
+        const parser = parserFor([...args]).env('GAME_CI');
+        await UnityOptions.configure(parser);
+        expect((await parser.parseAsync()).libraryCachePolicy).toBe(expected);
+      }
+    } finally {
+      if (before === undefined) delete process.env.GAME_CI_LIBRARY_CACHE_POLICY;
+      else process.env.GAME_CI_LIBRARY_CACHE_POLICY = before;
+    }
+  });
+
   describe('unityLicensingMethod', () => {
     it('defaults to auto', async () => {
       const parser = parserFor([]);

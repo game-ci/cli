@@ -33192,9 +33192,31 @@ __export(exports_library_generations, {
   LibraryGenerations: () => LibraryGenerations
 });
 import fs4 from "node:fs";
+import os3 from "node:os";
 import path6 from "node:path";
 import { createHash as createHash4, randomUUID as randomUUID4 } from "node:crypto";
-function policyFrom(text) {
+function policyFrom(text, context) {
+  if (text === "retained" || text === "rotate") {
+    const identity = [
+      os3.hostname(),
+      fs4.realpathSync(context.projectPath || "."),
+      context.profile || "",
+      context.buildProfile || "",
+      process.env.GITHUB_REPOSITORY_ID || process.env.GITHUB_REPOSITORY || "",
+      process.env.GITHUB_EVENT_NAME || "",
+      process.env.GITHUB_REF || context.branch || ""
+    ];
+    return {
+      root: path6.join(os3.homedir(), ".game-ci", "unity-libraries"),
+      scope: "checkout-" + hash(JSON.stringify(identity)),
+      transfer: text === "rotate" ? "rotate" : "snapshot",
+      retain: 2,
+      minFreeGiB: 5
+    };
+  }
+  if (!text.trimStart().startsWith("{")) {
+    throw new Error("Choose libraryCachePolicy retained, rotate, off, or JSON with absolute root and scope");
+  }
   const p = JSON.parse(text);
   if (!p || typeof p.root !== "string" || !path6.isAbsolute(p.root) || typeof p.scope !== "string" || !p.scope.trim() || ![p.readOnly, p.requireWarm, p.preserveDllTimestamps].every((v) => v === undefined || typeof v === "boolean") || ![p.seeds, p.fallbackScopes].every((v) => v === undefined || Array.isArray(v) && v.every((s) => typeof s === "string" && s.trim())) || p.seeds?.some((s) => !path6.isAbsolute(s)) || p.minFreeGiB !== undefined && (!Number.isFinite(p.minFreeGiB) || p.minFreeGiB < 0) || p.transfer !== undefined && !["snapshot", "rotate"].includes(p.transfer) || p.retain !== undefined && (!Number.isSafeInteger(p.retain) || p.retain < 2)) {
     throw new Error("Invalid libraryCachePolicy: supply absolute root/seed paths, a scope and retain >= 2");
@@ -33295,14 +33317,17 @@ class LibraryGenerations {
     this.packages = fingerprint(this.project);
     this.branch = context.branch || process.env.GITHUB_HEAD_REF || process.env.GITHUB_REF_NAME || "";
   }
+  static enabled(text) {
+    return !!text && text !== "off";
+  }
   static begin(text, context) {
-    if (!text)
+    if (!LibraryGenerations.enabled(text))
       return;
-    const session = new LibraryGenerations(policyFrom(text), context);
+    const session = new LibraryGenerations(policyFrom(text, context), context);
     if (session.policy.lfs !== undefined)
       ensureHydrated(session.project, session.policy.lfs);
     const source = session.restore();
-    report("restore=" + source + " elapsedMs=" + (Date.now() - session.started));
+    report("restore=" + source + " transfer=" + (session.policy.transfer || "snapshot") + " elapsedMs=" + (Date.now() - session.started));
     if (source === "miss" && session.policy.requireWarm) {
       throw new Error("No compatible warm Library available. Seed this scope before running.");
     }
@@ -232618,7 +232643,7 @@ var init_build_automation_workflow = __esm(() => {
       orchestrator_logger_default.logLine(` `);
       orchestrator_logger_default.logLine("Starting build automation job");
       const bp = orchestrator_default.buildParameters;
-      if (bp.libraryCachePolicy && !BuildAutomationWorkflow.isBareLocalProvider) {
+      if (LibraryGenerations.enabled(bp.libraryCachePolicy) && !BuildAutomationWorkflow.isBareLocalProvider) {
         throw new Error("libraryCachePolicy needs a local or local-system provider");
       }
       const localCacheState = await BuildAutomationWorkflow.restoreLocalCacheIfEnabled();
@@ -232695,7 +232720,7 @@ var init_build_automation_workflow = __esm(() => {
         if (bp.localCacheLfs) {
           await LocalCacheService.restoreLfsCache(workspacePath, cacheRoot, cacheKey);
         }
-        if (!bp.libraryCachePolicy && bp.localCacheLibrary) {
+        if (!LibraryGenerations.enabled(bp.libraryCachePolicy) && bp.localCacheLibrary) {
           const fallbackKeys = bp.localCacheFallback ? LocalCacheService.generateCacheKeyCandidates(cacheRoot, bp.targetPlatform, bp.editorVersion, bp.branch || "", String(bp.localCacheFallbackKeys || "").split(",").map((key) => key.trim()).filter(Boolean)).filter((key) => key !== cacheKey) : [];
           await LocalCacheService.restoreEngineCache(projectFullPath, cacheRoot, cacheKey, {
             fallbackKeys,
@@ -232718,7 +232743,7 @@ var init_build_automation_workflow = __esm(() => {
         const { cacheRoot, cacheKey } = cacheState;
         const workspacePath = process.cwd();
         const projectFullPath = path14.join(workspacePath, bp.projectPath);
-        if (!bp.libraryCachePolicy && bp.localCacheLibrary) {
+        if (!LibraryGenerations.enabled(bp.libraryCachePolicy) && bp.localCacheLibrary) {
           await LocalCacheService.saveEngineCache(projectFullPath, cacheRoot, cacheKey, {
             saveMode: bp.localCacheMode,
             skipOnLfsPointerPoisoning: true,
@@ -232806,7 +232831,7 @@ var init_build_automation_workflow = __esm(() => {
         const { cacheRoot, cacheKey } = cacheState;
         const workspacePath = process.cwd();
         const projectFullPath = path14.join(workspacePath, bp.projectPath);
-        if (!bp.libraryCachePolicy && bp.localCacheLibrary) {
+        if (!LibraryGenerations.enabled(bp.libraryCachePolicy) && bp.localCacheLibrary) {
           await LocalCacheService.saveEngineCache(projectFullPath, cacheRoot, cacheKey, {
             saveMode: bp.localCacheMode,
             skipOnLfsPointerPoisoning: true,
@@ -233018,7 +233043,7 @@ exit 0
     mkdir -p "$ACTIVATE_LICENSE_PATH"
     mkdir -p "$GITHUB_WORKSPACE/$BUILD_PATH"
     # Pipe runsteps.sh output through log stream to capture Unity build/activation output
-    ${bp.libraryCachePolicy ? '{ rc=0; bash "$STEPS_DIR/runsteps.sh" || rc=$?; echo "RUNSTEPS_EXIT_CODE:$rc" >> "$LOG_FILE"; echo "$rc" > "$LOG_FILE.$GAME_CI_RECEIPT"; }' : '{ bash "$STEPS_DIR/runsteps.sh"; echo "RUNSTEPS_EXIT_CODE:$?" >> "$LOG_FILE"; }'} | ${hostCli} remote-cli-log-stream --logFile "$LOG_FILE"
+    ${LibraryGenerations.enabled(bp.libraryCachePolicy) ? '{ rc=0; bash "$STEPS_DIR/runsteps.sh" || rc=$?; echo "RUNSTEPS_EXIT_CODE:$rc" >> "$LOG_FILE"; echo "$rc" > "$LOG_FILE.$GAME_CI_RECEIPT"; }' : '{ bash "$STEPS_DIR/runsteps.sh"; echo "RUNSTEPS_EXIT_CODE:$?" >> "$LOG_FILE"; }'} | ${hostCli} remote-cli-log-stream --logFile "$LOG_FILE"
     ${hostCli} remote-cli-post-build`;
       }
       return `
@@ -257623,7 +257648,7 @@ var init_orchestrator = __esm(() => {
 
 // plugins/orchestrator/src/model/orchestrator/remote-client/remote-client-logger.ts
 import fs20 from "node:fs";
-import os3 from "node:os";
+import os4 from "node:os";
 import path22 from "node:path";
 
 class RemoteClientLogger {
@@ -257639,7 +257664,7 @@ class RemoteClientLogger {
       fs20.accessSync("/home", fs20.constants.W_OK);
       return containerLogPath;
     } catch {
-      return path22.join(os3.tmpdir(), "orchestrator-job-log.txt");
+      return path22.join(os4.tmpdir(), "orchestrator-job-log.txt");
     }
   }
   static log(message) {
@@ -258446,6 +258471,7 @@ class BuildParameters2 {
   storageProvider;
   rcloneRemote;
   libraryCachePolicy;
+  profile;
   localCacheEnabled;
   localCacheLibrary;
   localCacheLfs;
@@ -260246,7 +260272,7 @@ function configureOrchestratorOptions(yargs) {
     default: 0
   });
   yargs.option("libraryCachePolicy", {
-    description: "Opt in to versioned Unity Library generations (JSON with absolute root and scope)",
+    description: "Unity Library cache: retained keeps the workspace, rotate moves it, off disables generations, or supply JSON",
     type: "string"
   });
   yargs.option("localCacheEnabled", {
@@ -260509,6 +260535,7 @@ function mapCliOptionsToBuildParameters(options) {
   bp.storageProvider = options.storageProvider || process.env.STORAGE_PROVIDER || "s3";
   bp.rcloneRemote = options.rcloneRemote || process.env.RCLONE_REMOTE || "";
   bp.libraryCachePolicy = options.libraryCachePolicy || "";
+  bp.profile = options.profile || "";
   bp.localCacheEnabled = options.localCacheEnabled === true || options.localCacheEnabled === "true";
   bp.localCacheLibrary = options.localCacheLibrary === true || options.localCacheLibrary === "true";
   bp.localCacheLfs = options.localCacheLfs === true || options.localCacheLfs === "true";
@@ -263437,7 +263464,7 @@ async function launchAndCollectResults(options, spawnFn = spawn7) {
 var init_launch_and_collect_results = () => {};
 
 // plugins/runtime-test-framework/src/runtime-test-command.ts
-import * as os5 from "node:os";
+import * as os6 from "node:os";
 import * as path36 from "node:path";
 
 class RuntimeTestCommand {
@@ -263460,7 +263487,7 @@ class RuntimeTestCommand {
     if (!buildPath) {
       throw new Error("A build path is required: game-ci test-runtime <buildPath>");
     }
-    const resultsPath = options.resultsPath ?? path36.join(os5.tmpdir(), `game-ci-runtime-test-results-${Date.now()}.json`);
+    const resultsPath = options.resultsPath ?? path36.join(os6.tmpdir(), `game-ci-runtime-test-results-${Date.now()}.json`);
     const executablePath = resolvePlayerExecutable(buildPath);
     const extraArgs = options.args ? options.args.split(" ").filter(Boolean) : [];
     console.log(`Launching ${executablePath} for runtime tests (results: ${resultsPath})`);
@@ -264565,7 +264592,7 @@ var init_windows_signer = () => {};
 
 // plugins/code-signing/src/sign-command.ts
 import * as fs42 from "node:fs";
-import * as os6 from "node:os";
+import * as os7 from "node:os";
 import * as path42 from "node:path";
 
 class SignCommand {
@@ -264642,7 +264669,7 @@ class SignCommand {
     if (!appleId || !teamId || !appSpecificPassword) {
       throw new Error("$APPLE_ID, $APPLE_TEAM_ID, and $APPLE_APP_SPECIFIC_PASSWORD must all be set as environment variables to notarize " + "(never as CLI arguments), or pass --notarize=false to sign without notarizing.");
     }
-    const zipPath = path42.join(os6.tmpdir(), `${path42.basename(appPath)}-${Date.now()}.zip`);
+    const zipPath = path42.join(os7.tmpdir(), `${path42.basename(appPath)}-${Date.now()}.zip`);
     const dittoResult = await this.macosSigner.ditto(appPath, zipPath);
     if (!dittoResult.success) {
       throw new Error(`Failed to zip "${appPath}" for notarization: ${dittoResult.output}`);
@@ -268256,7 +268283,7 @@ import * as nodeFs4 from "node:fs";
 class UnityOptions {
   static configure = async (yargs) => {
     await yargs.option("libraryCachePolicy", {
-      description: "Opt in to versioned Unity Library generations (JSON with absolute root and scope)",
+      description: "Unity Library cache: retained keeps the workspace, rotate moves it, off disables generations, or supply JSON",
       type: "string"
     }).option("targetPlatform", {
       alias: "t",
@@ -269446,11 +269473,11 @@ class UnityTestOptions {
 }
 
 // src/command-options/docker-test-options.ts
-import * as os4 from "node:os";
+import * as os5 from "node:os";
 function defaultDockerMemoryLimit2() {
   const bytesInMegabyte = 1024 * 1024;
   let memoryMultiplier;
-  switch (os4.platform()) {
+  switch (os5.platform()) {
     case "linux":
       memoryMultiplier = 0.95;
       break;
@@ -269461,7 +269488,7 @@ function defaultDockerMemoryLimit2() {
       memoryMultiplier = 0.75;
       break;
   }
-  return `${Math.floor(os4.totalmem() / bytesInMegabyte * memoryMultiplier)}m`;
+  return `${Math.floor(os5.totalmem() / bytesInMegabyte * memoryMultiplier)}m`;
 }
 
 class DockerTestOptions {
@@ -269567,7 +269594,7 @@ class DockerTestOptions {
       description: "Number of CPU cores to assign the docker container. Defaults to all available cores.",
       type: "string",
       demandOption: false,
-      default: os4.cpus().length.toString()
+      default: os5.cpus().length.toString()
     }).option("dockerMemoryLimit", {
       description: String.dedent`Amount of memory to assign the docker container. Defaults to 95% of total system
         memory rounded down to the nearest megabyte on Linux and 80% on Windows.`,
@@ -269707,12 +269734,13 @@ function defaultTestTargetPlatform(hostPlatform = process.platform) {
 
 class UnityTestCommand extends CommandBase {
   async execute(options) {
-    if (options.libraryCachePolicy && (options.packageMode || !options.docker)) {
+    const useGenerations = options.libraryCachePolicy && options.libraryCachePolicy !== "off";
+    if (useGenerations && (options.packageMode || !options.docker)) {
       throw new Error("libraryCachePolicy requires project tests via --docker (optionally --local)");
     }
     if (!options.docker)
       return this.executeUnityCli(options);
-    const library = options.libraryCachePolicy ? (await Promise.resolve().then(() => (init_library_generations(), exports_library_generations))).LibraryGenerations.begin(options.libraryCachePolicy, {
+    const library = useGenerations ? (await Promise.resolve().then(() => (init_library_generations(), exports_library_generations))).LibraryGenerations.begin(options.libraryCachePolicy, {
       ...options,
       targetPlatform: options.targetPlatform || defaultTestTargetPlatform(options.hostPlatform)
     }) : undefined;

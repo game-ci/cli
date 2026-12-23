@@ -467,7 +467,7 @@ inputs:
   libraryCachePolicy:
     required: false
     default: ''
-    description: 'Opt in to versioned Unity Library generations (JSON with absolute root and scope).'
+    description: 'Use retained for snapshots, rotate for dedicated workers, off to disable generations, or supply custom JSON.'
   localCacheEnabled:
     required: false
     default: 'false'

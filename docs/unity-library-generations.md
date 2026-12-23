@@ -1,6 +1,22 @@
 # Reuse Unity imports across jobs
 
-Use `--libraryCachePolicy` on retained workers that can access a trusted local or mounted directory. The input is one JSON object. Leave it unset to keep existing cache behavior. Start with a dedicated empty root and a separate workspace per concurrent job.
+Use `--libraryCachePolicy` on retained workers that can access a trusted local or mounted directory. Leave it unset to keep existing cache behavior. Use separate workspaces for concurrent jobs and isolate trusted workers from untrusted checkouts.
+
+## Start with one flag
+
+```sh
+game-ci build ./game --target-platform StandaloneLinux64 --library-cache-policy retained
+game-ci test ./game --docker --local --target-platform StandaloneLinux64 --library-cache-policy retained
+game-ci orchestrate ./game --provider-strategy local --target-platform StandaloneLinux64 --library-cache-policy retained
+```
+
+Choose `retained` when you want to keep the working Library. Choose `rotate` for the last job that needs it on a dedicated worker. Both presets use `~/.game-ci/unity-libraries`, retain two successful generations per scope and platform family and reserve 5 GiB during copies. The scope includes the hostname, canonical checkout path, profiles and GitHub repository, event and ref when available. LFS scans, timestamp repair and additional donor roots stay off.
+
+Set `GAME_CI_LIBRARY_CACHE_POLICY=retained` for repeated supported CLI steps. Override it on one invocation with `--library-cache-policy off`. This disables the generation layer only. It does not clear existing files or disable independent legacy caching. Keep local cache options unset for fresh hosted machines and use provider-backed storage if needed.
+
+## Custom policy
+
+Replace the preset with a JSON string to choose an explicit store, adjust disk reserves or allow reuse across compatible trusted checkouts.
 
 ```sh
 policy='{"root":"/mnt/cache/trusted","scope":"sample/client","minFreeGiB":20}'

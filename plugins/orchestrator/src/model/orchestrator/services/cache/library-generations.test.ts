@@ -41,11 +41,41 @@ describe('Library generations on disk', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     fs.rmSync(base, { recursive: true, force: true });
   });
 
+  it.each(['retained', 'rotate'])(
+    'uses local snapshots with isolated checkout scopes for %s',
+    (preset) => {
+      vi.spyOn(os, 'homedir').mockReturnValue(base);
+      vi.spyOn(fs, 'statfsSync').mockReturnValue({ bsize: 4096, bavail: 10000000 } as any);
+      vi.stubEnv('GITHUB_REF', 'refs/heads/main');
+      vi.stubEnv('GITHUB_EVENT_NAME', 'push');
+      vi.stubEnv('GITHUB_REPOSITORY_ID', '999');
+      const context = { projectPath, ...settings, profile: 'client' };
+      const first = LibraryGenerations.begin(preset, context)!;
+      imported('work');
+      first.publish();
+      expect(fs.existsSync(library)).toBe(preset === 'retained');
+      clear();
+      expect(LibraryGenerations.begin('off', context)).toBeUndefined();
+      expect(fs.existsSync(library)).toBe(false);
+      LibraryGenerations.begin(preset, { ...context, profile: 'server' });
+      expect(fs.existsSync(library)).toBe(false);
+      vi.stubEnv('GITHUB_EVENT_NAME', 'pull_request');
+      LibraryGenerations.begin(preset, context);
+      expect(fs.existsSync(library)).toBe(false);
+      vi.stubEnv('GITHUB_EVENT_NAME', 'push');
+      LibraryGenerations.begin(preset, context);
+      expect(item()).toBe('work');
+    },
+  );
+
   it('is inert by default and rejects unsafe policies', () => {
     expect(LibraryGenerations.begin('', {})).toBeUndefined();
+    expect(LibraryGenerations.begin('off', {})).toBeUndefined();
+    expect(() => LibraryGenerations.begin('typo', {})).toThrow(/retained/);
     expect(() => begin({ retain: 1 })).toThrow();
     expect(() => begin({ root: library })).toThrow();
     expect(() => begin({ requireWarm: true })).toThrow(/warm/);

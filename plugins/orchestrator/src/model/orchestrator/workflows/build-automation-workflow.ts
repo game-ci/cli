@@ -54,7 +54,10 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
     // calls LocalCacheService directly instead of going through that surface
     // (this code path is the standalone `game-ci orchestrate` CLI command).
     const bp = Orchestrator.buildParameters;
-    if (bp.libraryCachePolicy && !BuildAutomationWorkflow.isBareLocalProvider) {
+    if (
+      LibraryGenerations.enabled(bp.libraryCachePolicy) &&
+      !BuildAutomationWorkflow.isBareLocalProvider
+    ) {
       throw new Error('libraryCachePolicy needs a local or local-system provider');
     }
     const localCacheState = await BuildAutomationWorkflow.restoreLocalCacheIfEnabled();
@@ -213,7 +216,7 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
         await LocalCacheService.restoreLfsCache(workspacePath, cacheRoot, cacheKey);
       }
 
-      if (!bp.libraryCachePolicy && bp.localCacheLibrary) {
+      if (!LibraryGenerations.enabled(bp.libraryCachePolicy) && bp.localCacheLibrary) {
         const fallbackKeys = bp.localCacheFallback
           ? LocalCacheService.generateCacheKeyCandidates(
               cacheRoot,
@@ -267,7 +270,7 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
       const workspacePath = process.cwd();
       const projectFullPath = path.join(workspacePath, bp.projectPath);
 
-      if (!bp.libraryCachePolicy && bp.localCacheLibrary) {
+      if (!LibraryGenerations.enabled(bp.libraryCachePolicy) && bp.localCacheLibrary) {
         await LocalCacheService.saveEngineCache(projectFullPath, cacheRoot, cacheKey, {
           saveMode: bp.localCacheMode as any,
           skipOnLfsPointerPoisoning: true,
@@ -464,7 +467,7 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
       const workspacePath = process.cwd();
       const projectFullPath = path.join(workspacePath, bp.projectPath);
 
-      if (!bp.libraryCachePolicy && bp.localCacheLibrary) {
+      if (!LibraryGenerations.enabled(bp.libraryCachePolicy) && bp.localCacheLibrary) {
         // LocalCacheService.saveCacheFolder is the final arbiter: it enforces
         // both the unconditional corruption-specific block and the
         // import-completed requirement itself (see LocalCacheSaveOptions),
@@ -787,7 +790,7 @@ echo "CACHE_KEY=$CACHE_KEY"`;
     mkdir -p "$ACTIVATE_LICENSE_PATH"
     mkdir -p "$GITHUB_WORKSPACE/$BUILD_PATH"
     # Pipe runsteps.sh output through log stream to capture Unity build/activation output
-    ${bp.libraryCachePolicy
+    ${LibraryGenerations.enabled(bp.libraryCachePolicy)
       ? '{ rc=0; bash "$STEPS_DIR/runsteps.sh" || rc=$?; echo "RUNSTEPS_EXIT_CODE:$rc" >> "$LOG_FILE"; echo "$rc" > "$LOG_FILE.$GAME_CI_RECEIPT"; }'
       : '{ bash "$STEPS_DIR/runsteps.sh"; echo "RUNSTEPS_EXIT_CODE:$?" >> "$LOG_FILE"; }'} | ${hostCli} remote-cli-log-stream --logFile "$LOG_FILE"
     ${hostCli} remote-cli-post-build`;

@@ -476,6 +476,7 @@ export function createPlugin(): OrchestratorPlugin {
       library = undefined;
       localCacheState = undefined;
       generationPolicy = getInput('libraryCachePolicy') || coreParams.libraryCachePolicy;
+      if (!LibraryGenerations.enabled(generationPolicy)) generationPolicy = undefined;
 
       // ── Git integrity checks ───────────────────────────────────
       if (config.gitIntegrityCheck) {

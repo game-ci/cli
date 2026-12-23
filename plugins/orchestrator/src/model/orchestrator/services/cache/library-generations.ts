@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { syncDllTimestamps, type DllStamp } from './dll-timestamps';
 import { ensureHydrated, type LibraryLfsPolicy } from './library-lfs';
+import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
@@ -26,6 +27,8 @@ interface Context {
   branch?: string;
   hostOS?: string;
   engine?: string;
+  profile?: string;
+  buildProfile?: string;
 }
 
 interface Manifest {
@@ -47,7 +50,32 @@ const prefix = '[LibraryCache] ';
 const report = (message: string) => console.info(prefix + message);
 const warn = (error: unknown) => console.warn(prefix + String(error));
 
-function policyFrom(text: string): LibraryPolicy {
+// Short forms stay on the current worker and checkout. Sharing between
+// projects, refs or clones requires choosing an explicit trusted JSON scope.
+function policyFrom(text: string, context: Context): LibraryPolicy {
+  if (text === 'retained' || text === 'rotate') {
+    const identity = [
+      os.hostname(),
+      fs.realpathSync(context.projectPath || '.'),
+      context.profile || '',
+      context.buildProfile || '',
+      process.env.GITHUB_REPOSITORY_ID || process.env.GITHUB_REPOSITORY || '',
+      process.env.GITHUB_EVENT_NAME || '',
+      process.env.GITHUB_REF || context.branch || '',
+    ];
+    return {
+      root: path.join(os.homedir(), '.game-ci', 'unity-libraries'),
+      scope: 'checkout-' + hash(JSON.stringify(identity)),
+      transfer: text === 'rotate' ? 'rotate' : 'snapshot',
+      retain: 2,
+      minFreeGiB: 5,
+    };
+  }
+  if (!text.trimStart().startsWith('{')) {
+    throw new Error(
+      'Choose libraryCachePolicy retained, rotate, off, or JSON with absolute root and scope',
+    );
+  }
   const p = JSON.parse(text);
   if (
     !p ||
@@ -200,12 +228,23 @@ export class LibraryGenerations {
       context.branch || process.env.GITHUB_HEAD_REF || process.env.GITHUB_REF_NAME || '';
   }
 
+  static enabled(text: string | undefined): boolean {
+    return !!text && text !== 'off';
+  }
+
   static begin(text: string | undefined, context: Context): LibraryGenerations | undefined {
-    if (!text) return undefined;
-    const session = new LibraryGenerations(policyFrom(text), context);
+    if (!LibraryGenerations.enabled(text)) return undefined;
+    const session = new LibraryGenerations(policyFrom(text, context), context);
     if (session.policy.lfs !== undefined) ensureHydrated(session.project, session.policy.lfs);
     const source = session.restore();
-    report('restore=' + source + ' elapsedMs=' + (Date.now() - session.started));
+    report(
+      'restore=' +
+        source +
+        ' transfer=' +
+        (session.policy.transfer || 'snapshot') +
+        ' elapsedMs=' +
+        (Date.now() - session.started),
+    );
     if (source === 'miss' && session.policy.requireWarm) {
       throw new Error('No compatible warm Library available. Seed this scope before running.');
     }
