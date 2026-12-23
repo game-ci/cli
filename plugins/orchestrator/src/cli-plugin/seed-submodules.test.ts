@@ -6,6 +6,8 @@ import { it, expect } from 'vitest';
 import { seedSubmodulePins } from './seed-submodules';
 
 function git(root: string, ...args: string[]) {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key];
   return execFileSync(
     'git',
     [
@@ -18,6 +20,7 @@ function git(root: string, ...args: string[]) {
       ...args,
     ],
     {
+      env,
       cwd: root,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -54,6 +57,10 @@ it('seeds only exact missing commits and preserves both checkout states and conf
     expect(seedSubmodulePins(child, parent).skipped).toBe(1);
     fs.unlinkSync(to);
     fs.renameSync(backup, to);
+    git(to, 'symbolic-ref', 'refs/game-ci/parent-pin', git(to, 'symbolic-ref', 'HEAD'));
+    expect(seedSubmodulePins(child, parent).skipped).toBe(1);
+    expect(git(to, 'rev-parse', 'HEAD')).toBe(old);
+    git(to, 'symbolic-ref', '--delete', 'refs/game-ci/parent-pin');
     expect(seedSubmodulePins(child, parent)).toEqual({ seeded: 1, present: 0, skipped: 0 });
     expect(seedSubmodulePins(child, parent).present).toBe(1);
     expect(git(to, 'rev-parse', 'refs/game-ci/parent-pin')).toBe(pin);

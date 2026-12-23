@@ -232663,12 +232663,12 @@ var init_build_automation_workflow = __esm(() => {
         await BuildAutomationWorkflow.saveLocalCacheIfEnabled(localCacheState);
       } catch (error) {
         if (library && bp.localCacheSaveOnFailure) {
-          const diagnostics = BuildAutomationWorkflow.analyzeRunForCacheFloor();
+          const diagnostics = BuildAutomationWorkflow.analyzeRunForCacheFloor(receiptId);
           if (diagnostics?.importCompleted && !diagnostics.crashEvidenceFound && !BuildAutomationWorkflow.isCorruptionSpecificCategory(diagnostics.failureCategory)) {
             library.publish("floor");
           }
         }
-        await BuildAutomationWorkflow.saveLocalCacheOnFailureIfEnabled(localCacheState);
+        await BuildAutomationWorkflow.saveLocalCacheOnFailureIfEnabled(localCacheState, receiptId);
         throw error;
       } finally {
         if (library) {
@@ -232789,12 +232789,19 @@ var init_build_automation_workflow = __esm(() => {
       }
       return parsed.length > 0 ? parsed : BuildAutomationWorkflow.DEFAULT_CORRUPTION_SPECIFIC_CATEGORIES;
     }
-    static analyzeRunForCacheFloor() {
+    static analyzeRunForCacheFloor(receiptId) {
       try {
         const bp = orchestrator_default.buildParameters;
         const projectPath = path14.isAbsolute(bp.projectPath || "") ? bp.projectPath : path14.join(process.cwd(), bp.projectPath || ".");
         const logFilePath = path14.join(process.cwd(), "temp", "job-log.txt");
-        const logText = BuildAutomationWorkflow.readEditorLogForCacheFloor(logFilePath);
+        let logText = BuildAutomationWorkflow.readEditorLogForCacheFloor(logFilePath);
+        if (receiptId) {
+          const marker = "GAME_CI_START:" + receiptId;
+          const start = logText.lastIndexOf(marker);
+          if (start < 0 || logText.lastIndexOf("GAME_CI_START:") !== start)
+            return;
+          logText = logText.slice(start + marker.length);
+        }
         const exitCodeMatch = [...logText.matchAll(/RUNSTEPS_EXIT_CODE:(-?\d+)/g)].pop();
         const exitCode = exitCodeMatch ? Number(exitCodeMatch[1]) : 1;
         return UnityBuildDiagnosticsService.analyzeRun({
@@ -232814,13 +232821,13 @@ var init_build_automation_workflow = __esm(() => {
         return "";
       }
     }
-    static async saveLocalCacheOnFailureIfEnabled(cacheState) {
+    static async saveLocalCacheOnFailureIfEnabled(cacheState, receiptId) {
       const bp = orchestrator_default.buildParameters;
       if (!BuildAutomationWorkflow.isBareLocalProvider || !bp.localCacheEnabled || !bp.localCacheSaveOnFailure || !cacheState) {
         return;
       }
       try {
-        const diagnostics = BuildAutomationWorkflow.analyzeRunForCacheFloor();
+        const diagnostics = BuildAutomationWorkflow.analyzeRunForCacheFloor(receiptId);
         if (!diagnostics) {
           return;
         }
@@ -233043,7 +233050,7 @@ exit 0
     mkdir -p "$ACTIVATE_LICENSE_PATH"
     mkdir -p "$GITHUB_WORKSPACE/$BUILD_PATH"
     # Pipe runsteps.sh output through log stream to capture Unity build/activation output
-    ${LibraryGenerations.enabled(bp.libraryCachePolicy) ? '{ rc=0; bash "$STEPS_DIR/runsteps.sh" || rc=$?; echo "RUNSTEPS_EXIT_CODE:$rc" >> "$LOG_FILE"; echo "$rc" > "$LOG_FILE.$GAME_CI_RECEIPT"; }' : '{ bash "$STEPS_DIR/runsteps.sh"; echo "RUNSTEPS_EXIT_CODE:$?" >> "$LOG_FILE"; }'} | ${hostCli} remote-cli-log-stream --logFile "$LOG_FILE"
+    ${LibraryGenerations.enabled(bp.libraryCachePolicy) ? '{ echo "GAME_CI_START:$GAME_CI_RECEIPT" >> "$LOG_FILE"; rc=0; bash "$STEPS_DIR/runsteps.sh" || rc=$?; echo "RUNSTEPS_EXIT_CODE:$rc" >> "$LOG_FILE"; echo "$rc" > "$LOG_FILE.$GAME_CI_RECEIPT"; }' : '{ bash "$STEPS_DIR/runsteps.sh"; echo "RUNSTEPS_EXIT_CODE:$?" >> "$LOG_FILE"; }'} | ${hostCli} remote-cli-log-stream --logFile "$LOG_FILE"
     ${hostCli} remote-cli-post-build`;
       }
       return `
@@ -262166,7 +262173,7 @@ import { execFileSync as execFileSync4 } from "node:child_process";
 function git2(cwd, ...args) {
   const env = { ...process.env };
   for (const key of Object.keys(env))
-    if (key.startsWith("GIT_"))
+    if (/^GIT_/i.test(key))
       delete env[key];
   return execFileSync4("git", ["--no-replace-objects", "--literal-pathspecs", ...args], {
     cwd,
@@ -262248,7 +262255,17 @@ function seedSubmodulePins(child, parent) {
         counts.skipped++;
         continue;
       }
-      git2(to, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", "--no-write-commit-graph", "--", from, "+" + oid + ":refs/game-ci/parent-pin");
+      const pinRef = "refs/game-ci/parent-pin";
+      try {
+        git2(to, "symbolic-ref", "-q", pinRef);
+        counts.skipped++;
+        continue;
+      } catch (error) {
+        if (error.status !== 1)
+          throw error;
+      }
+      git2(to, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", "--no-write-commit-graph", "--", from, oid);
+      git2(to, "update-ref", "--no-deref", pinRef, oid);
       git2(to, "cat-file", "-e", oid + "^{commit}");
       counts.seeded++;
     } catch {
@@ -262259,42 +262276,128 @@ function seedSubmodulePins(child, parent) {
 }
 var init_seed_submodules = () => {};
 
-// plugins/orchestrator/src/cli-plugin/compiler-snapshot.ts
+// plugins/orchestrator/src/cli-plugin/compiler-graph.ts
 import fs30 from "node:fs";
 import path31 from "node:path";
+function discoverResponses(root, directory) {
+  const folder = path31.resolve(root, directory);
+  const rel = path31.relative(root, folder);
+  if (!rel || path31.isAbsolute(rel) || rel.startsWith("..") || path31.relative(fs30.realpathSync(root), fs30.realpathSync(folder)) !== rel)
+    throw new Error("Choose one project-relative trusted Bee target directory");
+  const files = fs30.readdirSync(folder, { withFileTypes: true }).filter((item) => item.name.endsWith(".rsp") && item.isFile()).map((item) => path31.join(folder, item.name)).sort();
+  return files.filter((file) => /^[-/]out:/im.test(fs30.readFileSync(file, "utf8").trim()));
+}
+function describeAssemblies(root, responses, key) {
+  const outputs = new Map;
+  const assemblies = responses.map((lines) => {
+    const args = lines.map((line) => line.replaceAll('"', ""));
+    const out = args.filter((arg) => /^[-/]out:/i.test(arg));
+    if (out.length !== 1)
+      throw new Error("Expected a single assembly output");
+    const name = path31.basename(out[0].slice(5)).slice(0, -4);
+    for (const arg of args) {
+      const output = /^[-/](?:out|refout):(.+)$/i.exec(arg);
+      if (output)
+        outputs.set(key(root, output[1]), name);
+    }
+    const sources = args.filter((arg) => /\.cs$/i.test(arg) && !/^[-/]\w+:/.test(arg)).map((arg) => path31.relative(root, path31.resolve(root, arg)).replaceAll("\\", "/"));
+    return { name, sources, args };
+  });
+  return assemblies.map(({ name, sources, args }) => {
+    const dependencies = new Set;
+    for (const arg of args) {
+      const reference = /^[-/](?:r|reference):(?:[^=]*=)?(.+)$/i.exec(arg);
+      const producer = reference && outputs.get(key(root, reference[1]));
+      if (producer)
+        dependencies.add(producer);
+    }
+    return { name, sources, dependencies: [...dependencies] };
+  });
+}
+function dependencyOrder(nodes) {
+  const pending = new Map(nodes.map((node, i) => [node.name, i]));
+  const order = [];
+  while (pending.size) {
+    const count = pending.size;
+    for (const [name, i] of pending) {
+      if (nodes[i].dependencies.some((dep) => pending.has(dep)))
+        continue;
+      order.push(i);
+      pending.delete(name);
+    }
+    if (pending.size === count)
+      throw new Error("Circular compiler assembly dependencies");
+  }
+  return order;
+}
+function selectAssemblies(nodes, changed, options) {
+  if (!options.changedOnly && !options.assemblies)
+    return nodes.map((node) => node.name);
+  const selected = new Set(options.assemblies);
+  if (options.assemblies && !selected.size)
+    throw new Error("Empty assembly selection");
+  for (const name of selected)
+    if (!nodes.some((node) => node.name === name))
+      throw new Error("Unknown assembly: " + name);
+  if (changed.length > (options.maxSources ?? 32))
+    throw new Error("Changed source budget exceeded");
+  for (const file of changed) {
+    const owners = nodes.filter((node) => node.sources.includes(file));
+    if (!owners.length)
+      throw new Error("Changed source outside captured graph: " + file);
+    if (options.changedOnly)
+      for (const owner of owners)
+        selected.add(owner.name);
+  }
+  for (const node of nodes)
+    if (node.dependencies.some((dep) => selected.has(dep)))
+      selected.add(node.name);
+  for (const node of [...nodes].reverse())
+    if (selected.has(node.name))
+      for (const dep of node.dependencies)
+        selected.add(dep);
+  if (selected.size > (options.maxAssemblies ?? 8))
+    throw new Error("Assembly budget exceeded");
+  return nodes.map((node) => node.name).filter((name) => selected.has(name));
+}
+var init_compiler_graph = () => {};
+
+// plugins/orchestrator/src/cli-plugin/compiler-snapshot.ts
+import fs31 from "node:fs";
+import path32 from "node:path";
 import { createHash as createHash6, randomUUID as randomUUID6 } from "node:crypto";
 function digest2(file) {
   const hash = createHash6("sha256");
-  const chunk = Buffer.allocUnsafe(256 * 1024);
-  const fd = fs30.openSync(file, "r");
+  const chunk = Buffer.allocUnsafe(32 * 1024);
+  const fd = fs31.openSync(file, "r");
   try {
     for (;; ) {
-      const length = fs30.readSync(fd, chunk, 0, chunk.length, null);
+      const length = fs31.readSync(fd, chunk, 0, chunk.length, null);
       if (!length)
         break;
       hash.update(chunk.subarray(0, length));
     }
     return hash.digest("hex");
   } finally {
-    fs30.closeSync(fd);
+    fs31.closeSync(fd);
   }
 }
-function graph(root) {
-  const files = [
-    "ProjectSettings/ProjectVersion.txt",
-    "Packages/manifest.json",
-    "Packages/packages-lock.json"
-  ];
-  for (const item of fs30.readdirSync(root, { withFileTypes: true })) {
+function graph(root, compareSources = true) {
+  const hashes = Object.create(null);
+  const files = [".gitmodules", "Packages/manifest.json", "Packages/packages-lock.json"];
+  for (const item of fs31.readdirSync(root, { withFileTypes: true })) {
     if (item.isFile() && configName.test(item.name))
       files.push(item.name);
-    if (item.isSymbolicLink() && configName.test(item.name))
+    if (item.isSymbolicLink() && (configName.test(item.name) || item.name === ".gitmodules"))
       throw new Error("Unsupported linked compiler input: " + item.name);
   }
   function walk(dir) {
-    if (!fs30.existsSync(path31.join(root, dir)))
+    const stat = fs31.lstatSync(path32.join(root, dir), { throwIfNoEntry: false });
+    if (!stat)
       return;
-    for (const item of fs30.readdirSync(path31.join(root, dir), { withFileTypes: true })) {
+    if (!stat.isDirectory())
+      throw new Error("Unsupported compiler directory: " + dir);
+    for (const item of fs31.readdirSync(path32.join(root, dir), { withFileTypes: true })) {
       if (item.name.startsWith(".") && !configName.test(item.name))
         continue;
       const file = dir + "/" + item.name;
@@ -262302,56 +262405,69 @@ function graph(root) {
         throw new Error("Unsupported linked compiler input: " + file);
       if (item.isDirectory())
         walk(file);
-      else if (configName.test(item.name) || /\.(cs|asmdef|asmref|rsp|dll|dll\.meta|asmdef\.meta|asmref\.meta)$/i.test(file))
+      else if (dir.startsWith("ProjectSettings") || configName.test(item.name) || /\.(cs|asmdef|asmref|rsp|dll|dll\.meta|asmdef\.meta|asmref\.meta)$/i.test(file))
         files.push(file);
     }
   }
   walk("Assets");
   walk("Packages");
+  walk("ProjectSettings");
   const hash = createHash6("sha256");
   for (const name of files.sort()) {
-    const file = path31.join(root, name);
+    const file = path32.join(root, name);
     hash.update(name + "\x00");
-    if (!name.endsWith(".cs"))
-      hash.update(fs30.existsSync(file) ? digest2(file) : "-");
+    if (/\.cs$/i.test(name)) {
+      if (compareSources)
+        hashes[name] = digest2(file);
+    } else
+      hash.update(fs31.existsSync(file) ? digest2(file) : "-");
   }
-  return hash.digest("hex");
+  return { graph: hash.digest("hex"), hashes };
 }
 function storePath(root, store) {
-  const relative = path31.relative(root, store);
-  if (!path31.isAbsolute(store) || !path31.isAbsolute(relative) && !relative.startsWith(".." + path31.sep)) {
+  const relative = path32.relative(root, store);
+  if (!path32.isAbsolute(store) || !path32.isAbsolute(relative) && !relative.startsWith(".." + path32.sep)) {
     throw new Error("Use an absolute trusted compiler snapshot path outside the project");
   }
-  return path31.resolve(store);
+  return path32.resolve(store);
 }
 function key(root, file) {
-  const absolute = path31.resolve(root, file);
+  const absolute = path32.resolve(root, file);
   return process.platform === "win32" ? absolute.toLowerCase() : absolute;
 }
-function captureUnityCompilerSnapshot(projectPath, directory, responses) {
-  const root = path31.resolve(projectPath);
+function captureUnityCompilerSnapshot(projectPath, directory, responses = [], options = {}) {
+  const root = path32.resolve(projectPath);
   const store = storePath(root, directory);
+  if (options.responseDirectory) {
+    if (responses.length)
+      throw new Error("Choose a response directory or explicit responses");
+    responses = discoverResponses(root, options.responseDirectory);
+  }
   if (!responses?.length)
     throw new Error("Snapshot capture needs --compileResponse");
   const snapshot = {
-    schema: 2,
+    schema: 3,
+    scope: options.scope,
+    origin: root,
+    configInputs: Object.create(null),
+    assemblies: [],
+    ...graph(root),
     tree: Object.create(null),
-    graph: graph(root),
     responses: [],
     files: []
   };
   const id = randomUUID6();
-  const stage = path31.join(store, ".stage-" + id);
-  const index = path31.join(store, ".current-" + id);
+  const stage = path32.join(store, ".stage-" + id);
+  const index = path32.join(store, ".current-" + id);
   const outputs = new Map;
   const copied = new Map;
   let totalBytes = 0;
   const names = new Set;
   const sources = responses.map((file) => {
-    const responseFile = path31.resolve(root, file);
-    if (!fs30.lstatSync(responseFile).isFile())
+    const responseFile = path32.resolve(root, file);
+    if (!fs31.lstatSync(responseFile).isFile())
       throw new Error("Invalid response file");
-    const lines = fs30.readFileSync(responseFile, "utf8").split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+    const lines = fs31.readFileSync(responseFile, "utf8").split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
     for (const line of lines) {
       if (!/^(?:[^"\s]|"[^"]*")+$/.test(line) || line.replaceAll('"', "").startsWith("@") || line.includes(placeholder2) || line.includes(treeRoot)) {
         throw new Error("Unsafe response line in " + file);
@@ -262359,9 +262475,9 @@ function captureUnityCompilerSnapshot(projectPath, directory, responses) {
       const output = /^[-/](out|refout):(.+)$/i.exec(line.replaceAll('"', ""));
       if (!output)
         continue;
-      const filePath = path31.resolve(root, output[2]);
-      const name = path31.basename(filePath);
-      if (!/\.dll$/i.test(name) || names.has(name.toLowerCase()) || !fs30.lstatSync(filePath).isFile() || !fs30.statSync(filePath).size) {
+      const filePath = path32.resolve(root, output[2]);
+      const name = path32.basename(filePath);
+      if (!/\.dll$/i.test(name) || names.has(name.toLowerCase()) || !fs31.lstatSync(filePath).isFile() || !fs31.statSync(filePath).size) {
         throw new Error("Invalid completed assembly output: " + filePath);
       }
       names.add(name.toLowerCase());
@@ -262369,25 +262485,28 @@ function captureUnityCompilerSnapshot(projectPath, directory, responses) {
     }
     return lines;
   });
+  const nodes = describeAssemblies(root, sources, key);
+  const order = options.responseDirectory ? dependencyOrder(nodes) : sources.map((_, i) => i);
+  snapshot.assemblies = order.map((i) => nodes[i]);
   function stageFile(file, config = false) {
-    const source = path31.resolve(root, file);
+    const source = path32.resolve(root, file);
     if (copied.has(source))
       return copied.get(source);
-    const stat = fs30.lstatSync(source);
-    const ext = config && /^\.(editorconfig|globalconfig)$/i.test(path31.basename(source)) ? path31.basename(source) : path31.extname(source);
+    const stat = fs31.lstatSync(source);
+    const ext = config && /^\.(editorconfig|globalconfig)$/i.test(path32.basename(source)) ? path32.basename(source) : path32.extname(source);
     if (!stat.isFile() || !/^\.[a-z0-9_-]+$/i.test(ext))
       throw new Error("Invalid compiler input: " + source);
     totalBytes += stat.size;
     if (totalBytes > 1024 ** 3)
       throw new Error("Compiler snapshot inputs exceed 1 GiB");
-    const temp = path31.join(stage, randomUUID6());
-    fs30.copyFileSync(source, temp);
+    const temp = path32.join(stage, randomUUID6());
+    fs31.copyFileSync(source, temp);
     const hash = digest2(temp);
     const name = hash + ext;
-    if (fs30.existsSync(path31.join(stage, name)))
-      fs30.unlinkSync(temp);
+    if (fs31.existsSync(path32.join(stage, name)))
+      fs31.unlinkSync(temp);
     else {
-      fs30.renameSync(temp, path31.join(stage, name));
+      fs31.renameSync(temp, path32.join(stage, name));
       snapshot.files.push({ hash, size: stat.size, ext });
     }
     const result = placeholder2 + "/" + name;
@@ -262395,9 +262514,9 @@ function captureUnityCompilerSnapshot(projectPath, directory, responses) {
     return result;
   }
   function stageScoped(file, scoped, config = false) {
-    const source = path31.resolve(root, file);
-    const rel = path31.relative(root, source).replaceAll("\\", "/");
-    if (rel.startsWith("../") || path31.isAbsolute(rel) || !fs30.lstatSync(source).isFile())
+    const source = path32.resolve(root, file);
+    const rel = path32.relative(root, source).replaceAll("\\", "/");
+    if (rel.startsWith("../") || path32.isAbsolute(rel) || !fs31.lstatSync(source).isFile())
       throw new Error("Expected a project-relative compiler input: " + source);
     const generated = rel.startsWith("Library/");
     const archived = config || generated ? stageFile(source, config) : null;
@@ -262406,10 +262525,11 @@ function captureUnityCompilerSnapshot(projectPath, directory, responses) {
     snapshot.tree[rel] = archived;
     return treeRoot + "/" + rel;
   }
-  fs30.mkdirSync(stage, { recursive: true });
+  fs31.mkdirSync(stage, { recursive: true });
   try {
     const ready = new Set;
-    for (const lines of sources) {
+    for (const i of order) {
+      const lines = sources[i];
       const scoped = lines.some((line) => /^[-/]analyzerconfig:/i.test(line.replaceAll('"', "")));
       let hasSource = false;
       let hasOut = false;
@@ -262429,6 +262549,9 @@ function captureUnityCompilerSnapshot(projectPath, directory, responses) {
           if (reference[1].toLowerCase() === "analyzerconfig:")
             return '-analyzerconfig:"' + stageScoped(reference[2], scoped, true) + '"';
           const file = key(root, reference[2]);
+          const relative = path32.relative(root, path32.resolve(root, reference[2])).replaceAll("\\", "/");
+          if (/^(Assets|Packages)\//.test(relative) && !outputs.has(file) && !Object.hasOwn(snapshot.configInputs, relative))
+            snapshot.configInputs[relative] = digest2(file);
           if (outputs.has(file) && !ready.has(file))
             throw new Error("Supply responses dependency-first");
           return "-" + reference[1] + '"' + (outputs.get(file) || stageFile(reference[2])) + '"';
@@ -262448,60 +262571,86 @@ function captureUnityCompilerSnapshot(projectPath, directory, responses) {
       for (const file of produced)
         ready.add(file);
     }
-    if (graph(root) !== snapshot.graph)
+    const final = graph(root);
+    if (final.graph !== snapshot.graph || JSON.stringify(final.hashes) !== JSON.stringify(snapshot.hashes))
       throw new Error("Project changed while capturing compiler snapshot");
-    fs30.writeFileSync(path31.join(stage, "snapshot.json"), JSON.stringify(snapshot));
-    fs30.renameSync(stage, path31.join(store, id));
-    fs30.writeFileSync(index, id + ":" + digest2(path31.join(store, id, "snapshot.json")));
-    fs30.renameSync(index, path31.join(store, "current"));
+    fs31.writeFileSync(path32.join(stage, "snapshot.json"), JSON.stringify(snapshot));
+    fs31.renameSync(stage, path32.join(store, id));
+    fs31.writeFileSync(index, id + ":" + digest2(path32.join(store, id, "snapshot.json")));
+    fs31.renameSync(index, path32.join(store, "current"));
     return id;
   } finally {
-    fs30.rmSync(stage, { force: true, recursive: true });
-    fs30.rmSync(index, { force: true });
+    fs31.rmSync(stage, { force: true, recursive: true });
+    fs31.rmSync(index, { force: true });
   }
 }
-function materializeCompilerSnapshot(root, directory, scratch) {
+function materializeCompilerSnapshot(root, directory, scratch, options = {}) {
   const store = storePath(root, directory);
-  const pointer = /^([a-f0-9-]{36}):([a-f0-9]{64})$/.exec(fs30.readFileSync(path31.join(store, "current"), "utf8"));
+  const pointer = /^([a-f0-9-]{36}):([a-f0-9]{64})$/.exec(fs31.readFileSync(path32.join(store, "current"), "utf8"));
   if (!pointer)
     throw new Error("Invalid compiler snapshot generation");
-  const folder = path31.join(store, pointer[1]);
-  const manifest = path31.join(folder, "snapshot.json");
+  const folder = path32.join(store, pointer[1]);
+  const manifest = path32.join(folder, "snapshot.json");
   if (digest2(manifest) !== pointer[2])
     throw new Error("Damaged compiler manifest");
-  const snapshot = JSON.parse(fs30.readFileSync(manifest, "utf8"));
-  if (snapshot.schema !== 2 || !snapshot.responses.length || snapshot.graph !== graph(root)) {
+  const snapshot = JSON.parse(fs31.readFileSync(manifest, "utf8"));
+  const current = graph(root, !!options.changedOnly || !!options.assemblies);
+  if (snapshot.schema !== 3 || !snapshot.responses.length || snapshot.graph !== current.graph) {
     throw new Error("Compiler graph changed or snapshot invalid. Capture from a fresh Unity build.");
   }
+  if (snapshot.scope !== options.scope)
+    throw new Error("Compiler snapshot scope mismatch");
+  for (const [relative, hash] of Object.entries(snapshot.configInputs)) {
+    const input = path32.join(root, relative);
+    if (!fs31.lstatSync(input, { throwIfNoEntry: false })?.isFile() || digest2(input) !== hash)
+      throw new Error("Compiler project input changed: " + relative);
+  }
+  const changed = Object.keys(current.hashes).filter((file) => current.hashes[file] !== snapshot.hashes[file]);
+  if ((options.changedOnly || options.assemblies) && snapshot.assemblies.some((node) => node.sources.some((source) => !source.startsWith("Library/") && !Object.hasOwn(snapshot.hashes, source))))
+    throw new Error("Selective replay requires all checkout sources under Assets or Packages");
+  const selected = selectAssemblies(snapshot.assemblies, changed, options);
   for (const { hash, size, ext } of snapshot.files) {
     if (!/^[a-f0-9]{64}$/.test(hash) || !/^\.[a-z0-9_-]+$/i.test(ext))
       throw new Error("Invalid compiler input name");
-    const file = path31.join(folder, hash + ext);
-    const stat = fs30.lstatSync(file);
+    const file = path32.join(folder, hash + ext);
+    const stat = fs31.lstatSync(file);
     if (!stat.isFile() || stat.size !== size || digest2(file) !== hash)
       throw new Error("Damaged compiler input: " + file);
   }
-  const tree = path31.join(scratch, "project");
+  const neededSources = new Set(snapshot.assemblies.filter((node) => selected.includes(node.name)).flatMap((node) => node.sources));
+  const tree = path32.join(scratch, "project");
   for (const [rel, archived] of Object.entries(snapshot.tree)) {
-    const dest = path31.resolve(tree, rel);
-    if (!dest.startsWith(tree + path31.sep))
+    const dest = path32.resolve(tree, rel);
+    if (!dest.startsWith(tree + path32.sep))
       throw new Error("Invalid compiler tree path");
-    const original = path31.join(root, rel);
+    const original = path32.join(root, rel);
     const source = archived ? archived.replace(placeholder2, () => folder) : original;
-    if (archived && !rel.startsWith("Library/") && (!fs30.lstatSync(original, { throwIfNoEntry: false })?.isFile() || digest2(original) !== path31.basename(source).slice(0, 64)))
+    if (archived && !rel.startsWith("Library/") && (!fs31.lstatSync(original, { throwIfNoEntry: false })?.isFile() || digest2(original) !== path32.basename(source).slice(0, 64)))
       throw new Error("Analyzer config changed: " + rel);
-    fs30.mkdirSync(path31.dirname(dest), { recursive: true });
-    fs30.copyFileSync(source, dest, fs30.constants.COPYFILE_FICLONE);
+    if (!selected.length || !neededSources.has(rel) && !archived)
+      continue;
+    fs31.mkdirSync(path32.dirname(dest), { recursive: true });
+    if (archived && configName.test(rel)) {
+      const origin = snapshot.origin.replaceAll("\\", "/") + "/";
+      const content = fs31.readFileSync(source, "utf8").replace(/^(\s*\[)([^\r\n]+)(\]\s*)$/gm, (line, open, section, close) => {
+        const normalized = section.replaceAll("\\", "/");
+        return normalized.startsWith(origin) ? open + tree.replaceAll("\\", "/") + "/" + normalized.slice(origin.length) + close : line;
+      });
+      fs31.writeFileSync(dest, content);
+    } else
+      fs31.copyFileSync(source, dest, fs31.constants.COPYFILE_FICLONE);
   }
-  return snapshot.responses.map((args, i) => {
-    const response = path31.join(scratch, "snapshot-" + i + ".rsp");
-    fs30.writeFileSync(response, args.join(`
+  const responses = snapshot.responses.filter((_, i) => selected.includes(snapshot.assemblies[i].name)).map((args, i) => {
+    const response = path32.join(scratch, "snapshot-" + i + ".rsp");
+    fs31.writeFileSync(response, args.join(`
 `).replaceAll(placeholder2, () => folder).replaceAll(treeRoot, () => tree));
     return response;
   });
+  return { responses, selected, changed, generation: pointer[1] };
 }
 var treeRoot = "__GAME_CI_PROJECT__", configName, placeholder2 = "__GAME_CI_SNAPSHOT__";
 var init_compiler_snapshot = __esm(() => {
+  init_compiler_graph();
   configName = /\.(editorconfig|globalconfig)$/i;
 });
 
@@ -262509,16 +262658,16 @@ var init_compiler_snapshot = __esm(() => {
 import { spawn as spawn5 } from "node:child_process";
 import { existsSync as existsSync7, mkdtempSync, readFileSync as readFileSync7, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import { tmpdir } from "node:os";
-import path32 from "node:path";
+import path33 from "node:path";
 function resolveKey(root, file) {
-  const key = path32.resolve(root, file.replaceAll('"', ""));
+  const key = path33.resolve(root, file.replaceAll('"', ""));
   return process.platform === "win32" ? key.toLowerCase() : key;
 }
 function readAssembly(root, file, scratch) {
-  const args = readFileSync7(path32.resolve(root, file), "utf8").split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+  const args = readFileSync7(path33.resolve(root, file), "utf8").split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
   const outputs = new Map;
   let hasSource = false;
-  let hasOutput = false;
+  let assemblyName = "";
   const lines = [];
   for (const arg of args) {
     if (!/^(?:[^"\s]|"[^"]*")+$/.test(arg) || arg.startsWith("@") || arg.startsWith('"@')) {
@@ -262528,45 +262677,116 @@ function readAssembly(root, file, scratch) {
     const output = /^[-/](out|refout):(.+)$/i.exec(value);
     if (output) {
       const [, option, destination] = output;
-      const name = path32.basename(destination);
+      const name = path33.basename(destination);
       if (!/\.dll$/i.test(name))
         throw new Error(`Expected a DLL output in ${file}`);
-      const local = path32.join(scratch, name);
+      const local = path33.join(scratch, name);
       outputs.set(resolveKey(root, destination), local);
       lines.push(`-${option}:"${local}"`);
       if (option.toLowerCase() === "out")
-        hasOutput = true;
+        assemblyName = name.slice(0, -4);
     } else if (!/^[-/](doc|pdb|errorlog|generatedfilesout|touchedfiles):/i.test(value)) {
       lines.push(arg);
       if (/\.cs$/i.test(value) && !/^[-/]\w+:/.test(value))
         hasSource = true;
     }
   }
-  if (!hasSource || !hasOutput)
+  if (!hasSource || !assemblyName)
     throw new Error(`No source or DLL output in ${file}`);
-  return { file, lines, outputs };
+  return { file, lines, outputs, assemblyName };
 }
-function invoke(root, compiler, response) {
+function invoke(root, compiler, response, timeout, report, hooks) {
   const managed = /\.dll$/i.test(compiler);
   return new Promise((resolve, reject) => {
     const args = [...managed ? [compiler] : [], "-noconfig", "@" + response];
-    const child = spawn5(managed ? "dotnet" : compiler, args, { cwd: root, stdio: "inherit" });
-    child.once("error", reject);
-    child.once("close", (code) => resolve(code === 0));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(path|systemroot|windir|temp|tmp|tmpdir|home|userprofile|lang|lc_all|dotnet_root|dotnet_root_x64)$/i.test(name)));
+    const child = spawn5(managed ? "dotnet" : compiler, args, {
+      cwd: root,
+      env,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let timedOut = false;
+    const timer = timeout ? setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, timeout) : undefined;
+    let hookFailure;
+    for (const output of [child.stdout, child.stderr]) {
+      let emit = function(line) {
+        if (!line)
+          return;
+        if (report.diagnostics.length < 100)
+          report.diagnostics.push(line.slice(0, 2048));
+        try {
+          if (hooks.onDiagnostic)
+            hooks.onDiagnostic(line);
+          else
+            console.log(line);
+        } catch (error) {
+          hookFailure = error;
+          child.kill("SIGKILL");
+        }
+      };
+      let buffer = "";
+      output.setEncoding("utf8");
+      output.on("data", (chunk) => {
+        const lines = (buffer + chunk).split(/\r?\n/);
+        buffer = lines.pop() || "";
+        if (buffer.length > 8192) {
+          lines.push(buffer);
+          buffer = "";
+        }
+        for (const line of lines)
+          emit(line);
+      });
+      output.on("end", () => emit(buffer));
+    }
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      if (hookFailure)
+        reject(hookFailure);
+      else if (timedOut)
+        reject(new Error("Compiler time budget exceeded"));
+      else if (code === null)
+        reject(new Error("Compiler interrupted"));
+      else
+        resolve(code === 0);
+    });
   });
 }
-async function checkUnityAssemblies(check) {
+async function execute(check, report, hooks) {
+  const limited = check.changedOnly || check.assemblies;
+  if (check.maxSources !== undefined && !limited)
+    throw new Error("Source budget requires selective replay");
+  if (!check.snapshot && (limited || check.scope !== undefined))
+    throw new Error("Scoped or selective replay requires a compiler snapshot");
+  for (const value of [check.maxAssemblies, check.maxSources, check.timeoutSeconds]) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 1 || value > 2147483))
+      throw new Error("Compiler budgets must be positive integers within timer limits");
+  }
+  const timeout = check.timeoutSeconds ?? (limited ? 120 : 0);
+  const deadline = Date.now() + timeout * 1000;
   if (!check.compilerPath || !check.snapshot && !check.responses?.length) {
     throw new Error("--compileOnly requires --compilerPath and --compileResponse or --compilerSnapshot");
   }
-  const root = path32.resolve(check.projectPath);
-  const compiler = path32.resolve(root, check.compilerPath);
-  const scratch = mkdtempSync(path32.join(tmpdir(), "game-ci-compile-"));
+  const root = path33.resolve(check.projectPath);
+  const compiler = path33.resolve(root, check.compilerPath);
+  const scratch = mkdtempSync(path33.join(tmpdir(), "game-ci-compile-"));
   try {
     if (check.snapshot && check.responses?.length)
       throw new Error("Specify responses or a compiler snapshot, not both");
-    const responses = check.snapshot ? materializeCompilerSnapshot(root, check.snapshot, scratch) : check.responses;
+    const snapshot = check.snapshot ? materializeCompilerSnapshot(root, check.snapshot, scratch, check) : undefined;
+    const responses = snapshot?.responses ?? check.responses;
+    report.generation = snapshot?.generation;
+    report.changedSources = snapshot?.changed ?? [];
     const assemblies = responses.map((file) => readAssembly(root, file, scratch));
+    report.assemblies = assemblies.map((assembly) => assembly.assemblyName);
+    if (check.maxAssemblies !== undefined && assemblies.length > check.maxAssemblies)
+      throw new Error("Assembly budget exceeded");
     const producers = new Map;
     const names = new Set;
     for (const { outputs } of assemblies) {
@@ -262579,7 +262799,7 @@ async function checkUnityAssemblies(check) {
       }
     }
     const ready = new Set;
-    for (const [index, { file, lines, outputs }] of assemblies.entries()) {
+    for (const [index, { file, lines, outputs, assemblyName }] of assemblies.entries()) {
       const args = lines.map((line) => {
         const reference = /^[-/](?:r|reference):([^=]*=)?(.+)$/i.exec(line.replaceAll('"', ""));
         if (!reference)
@@ -262592,22 +262812,54 @@ async function checkUnityAssemblies(check) {
           throw new Error(`Order responses dependency-first before ${file}`);
         return `-r:${reference[1] || ""}"${local}"`;
       });
-      const response = path32.join(scratch, index + ".rsp");
+      const response = path33.join(scratch, index + ".rsp");
       writeFileSync3(response, args.join(`
 `) + `
 `);
-      if (!await invoke(root, compiler, response))
+      hooks.onAssembly?.(assemblyName);
+      const remaining = timeout ? deadline - Date.now() : 0;
+      if (timeout && remaining <= 0)
+        throw new Error("Compiler time budget exceeded");
+      if (!await invoke(root, compiler, response, remaining, report, hooks)) {
+        report.reason = "Compiler failed for " + assemblyName;
         return false;
+      }
       for (const [key, local] of outputs) {
         if (!existsSync7(local))
-          throw new Error(`Compiler produced no ${path32.basename(local)} for ${file}`);
+          throw new Error(`Compiler produced no ${path33.basename(local)} for ${file}`);
         ready.add(key);
       }
+      report.completed.push(assemblyName);
     }
     return true;
   } finally {
     rmSync3(scratch, { recursive: true, force: true });
   }
+}
+function newReport() {
+  return {
+    status: "SKIP",
+    reason: "",
+    changedSources: [],
+    assemblies: [],
+    completed: [],
+    diagnostics: [],
+    elapsedMs: 0
+  };
+}
+async function runUnityCompileCheck(check, hooks = {}) {
+  const start = Date.now();
+  const report = newReport();
+  try {
+    const success = await execute(check, report, hooks);
+    report.status = !success ? "FAIL" : report.assemblies.length ? "PASS" : "UNCHANGED";
+    if (success)
+      report.reason = report.assemblies.length ? "Compiled selected assemblies" : "No changed sources";
+  } catch (error) {
+    report.reason = error instanceof Error ? error.message : String(error);
+  }
+  report.elapsedMs = Date.now() - start;
+  return report;
 }
 var init_compiler_check = __esm(() => {
   init_compiler_snapshot();
@@ -262619,9 +262871,9 @@ __export(exports_cli_plugin, {
   ImageTag: () => ImageTag,
   Orchestrator: () => orchestrator_default,
   captureUnityCompilerSnapshot: () => captureUnityCompilerSnapshot,
-  checkUnityAssemblies: () => checkUnityAssemblies,
   createBuildParametersFromCliOptions: () => createBuildParametersFromCliOptions,
   default: () => cli_plugin_default,
+  runUnityCompileCheck: () => runUnityCompileCheck,
   seedSubmodulePins: () => seedSubmodulePins
 });
 var orchestratorPlugin, cli_plugin_default;
@@ -262813,25 +263065,25 @@ function parseSteamCmdOutput(output, exitCode) {
 
 // plugins/steam-deploy/src/steamcmd-runner.ts
 import { spawn as spawn6 } from "node:child_process";
-import * as fs32 from "node:fs";
-import * as path33 from "node:path";
+import * as fs33 from "node:fs";
+import * as path35 from "node:path";
 function findLocalSteamCmd(explicitPath) {
   if (explicitPath)
-    return fs32.existsSync(explicitPath) ? explicitPath : null;
-  return LOCAL_STEAMCMD_CANDIDATES.find((candidate) => fs32.existsSync(candidate)) ?? null;
+    return fs33.existsSync(explicitPath) ? explicitPath : null;
+  return LOCAL_STEAMCMD_CANDIDATES.find((candidate) => fs33.existsSync(candidate)) ?? null;
 }
 function resolveUseDocker(mode, steamCmdPath) {
   return mode === "docker" || mode === "auto" && !findLocalSteamCmd(steamCmdPath);
 }
 function resolveSteamHome(explicit) {
-  return explicit ?? process.env.STEAM_HOME ?? path33.join(process.env.HOME ?? process.env.USERPROFILE ?? ".", "Steam");
+  return explicit ?? process.env.STEAM_HOME ?? path35.join(process.env.HOME ?? process.env.USERPROFILE ?? ".", "Steam");
 }
 function writeConfigVdfIfProvided(steamHome, configVdfBase64) {
   if (!configVdfBase64)
     return;
-  const configDir = path33.join(steamHome, "config");
-  fs32.mkdirSync(configDir, { recursive: true });
-  fs32.writeFileSync(path33.join(configDir, "config.vdf"), Buffer.from(configVdfBase64, "base64"));
+  const configDir = path35.join(steamHome, "config");
+  fs33.mkdirSync(configDir, { recursive: true });
+  fs33.writeFileSync(path35.join(configDir, "config.vdf"), Buffer.from(configVdfBase64, "base64"));
 }
 function loginArgs(options) {
   const loginArgsBase = options.password ? [options.username, options.password] : [options.username];
@@ -263046,8 +263298,8 @@ var init_steam_build_verifier = __esm(() => {
 });
 
 // plugins/steam-deploy/src/steam-deploy-command.ts
-import * as fs33 from "node:fs";
-import * as path34 from "node:path";
+import * as fs34 from "node:fs";
+import * as path36 from "node:path";
 
 class SteamDeployCommand {
   name = "Deploy steam";
@@ -263132,7 +263384,7 @@ class SteamDeployCommand {
     if (!buildPath) {
       throw new Error("A build path is required: game-ci deploy steam <buildPath>");
     }
-    if (!fs33.existsSync(buildPath)) {
+    if (!fs34.existsSync(buildPath)) {
       throw new Error(`Build path does not exist: ${buildPath}`);
     }
     const username = process.env.STEAM_USERNAME;
@@ -263167,7 +263419,7 @@ class SteamDeployCommand {
     if (skipPrimaryDepot && (options.depotPath || options.depotInstallScriptPath || fileMappings || fileProperties || extraExclusions)) {
       throw new Error("--skipPrimaryDepot cannot be combined with --depotPath, --depotInstallScriptPath, --fileMapping, --fileProperty, or --extraExclusions.");
     }
-    const absoluteBuildPath = path34.resolve(buildPath);
+    const absoluteBuildPath = path36.resolve(buildPath);
     const contentRoot = resolveUseDocker(mode, options.steamCmdPath) ? "/build" : absoluteBuildPath.replace(/\\/g, "/");
     const extraDepots = this.collectExtraDepots(options, depotId);
     const primaryLocalPath = options.depotPath ? `./${options.depotPath.replace(/^\.?\/*/, "")}/*` : undefined;
@@ -263202,10 +263454,10 @@ class SteamDeployCommand {
         extraExclusions: depot.isPrimary ? extraExclusions : undefined,
         includeDebugSymbols
       });
-      fs33.writeFileSync(path34.join(absoluteBuildPath, `depot_build_${depot.depotId}.vdf`), depotVdf, "utf8");
+      fs34.writeFileSync(path36.join(absoluteBuildPath, `depot_build_${depot.depotId}.vdf`), depotVdf, "utf8");
     }
     const appVdf = generateAppVdf({ appId, depots: depotEntries, branch, description }).replace('"contentroot" "./"', `"contentroot" "${contentRoot}"`).replace('"buildoutput" "./"', `"buildoutput" "${contentRoot}"`);
-    fs33.writeFileSync(path34.join(absoluteBuildPath, "manifest.vdf"), appVdf, "utf8");
+    fs34.writeFileSync(path36.join(absoluteBuildPath, "manifest.vdf"), appVdf, "utf8");
     const depotIdList = depotEntries.map((d) => d.depotId).join(", ");
     console.log(`Deploying ${absoluteBuildPath} to Steam app ${appId}, depot(s) ${depotIdList}, branch "${branch}"`);
     const result = await this.runner.run({
@@ -263348,15 +263600,15 @@ var init_src = __esm(() => {
 });
 
 // plugins/runtime-test-framework/src/resolve-player-executable.ts
-import * as fs34 from "node:fs";
-import * as path35 from "node:path";
+import * as fs35 from "node:fs";
+import * as path37 from "node:path";
 function resolvePlayerExecutable(buildPath, platform = process.platform) {
-  const stat = fs34.statSync(buildPath);
+  const stat = fs35.statSync(buildPath);
   if (platform === "darwin") {
     const appBundle = stat.isDirectory() && buildPath.endsWith(".app") ? buildPath : findSingleMatch(buildPath, stat, (name) => name.endsWith(".app"));
-    const bundleName = path35.basename(appBundle, ".app");
-    const macOsBinary = path35.join(appBundle, "Contents", "MacOS", bundleName);
-    if (!fs34.existsSync(macOsBinary)) {
+    const bundleName = path37.basename(appBundle, ".app");
+    const macOsBinary = path37.join(appBundle, "Contents", "MacOS", bundleName);
+    if (!fs35.existsSync(macOsBinary)) {
       throw new Error(`Expected a macOS executable at ${macOsBinary} (derived from the .app bundle's own name) but it does not exist.`);
     }
     return macOsBinary;
@@ -263370,7 +263622,7 @@ function resolvePlayerExecutable(buildPath, platform = process.platform) {
     return buildPath;
   return findSingleMatch(buildPath, stat, (name, fullPath) => {
     try {
-      const fileStat = fs34.statSync(fullPath);
+      const fileStat = fs35.statSync(fullPath);
       return fileStat.isFile() && (fileStat.mode & 73) !== 0;
     } catch {
       return false;
@@ -263381,15 +263633,15 @@ function findSingleMatch(buildPath, stat, predicate) {
   if (!stat.isDirectory()) {
     throw new Error(`${buildPath} is neither a matching executable nor a directory containing one.`);
   }
-  const entries = fs34.readdirSync(buildPath);
-  const matches = entries.filter((name) => predicate(name, path35.join(buildPath, name)));
+  const entries = fs35.readdirSync(buildPath);
+  const matches = entries.filter((name) => predicate(name, path37.join(buildPath, name)));
   if (matches.length === 0) {
     throw new Error(`No player executable found in ${buildPath}.`);
   }
   if (matches.length > 1) {
     throw new Error(`Multiple candidate executables found in ${buildPath}: ${matches.join(", ")}. Pass the exact executable path instead.`);
   }
-  return path35.join(buildPath, matches[0]);
+  return path37.join(buildPath, matches[0]);
 }
 var init_resolve_player_executable = () => {};
 
@@ -263424,10 +263676,10 @@ function summarizeRuntimeTestResults(results) {
 
 // plugins/runtime-test-framework/src/launch-and-collect-results.ts
 import { spawn as spawn7 } from "node:child_process";
-import * as fs35 from "node:fs";
+import * as fs36 from "node:fs";
 async function launchAndCollectResults(options, spawnFn = spawn7) {
-  if (fs35.existsSync(options.resultsPath)) {
-    fs35.unlinkSync(options.resultsPath);
+  if (fs36.existsSync(options.resultsPath)) {
+    fs36.unlinkSync(options.resultsPath);
   }
   const child = spawnFn(options.executablePath, options.extraArgs ?? [], {
     env: {
@@ -263454,10 +263706,10 @@ async function launchAndCollectResults(options, spawnFn = spawn7) {
   if (timedOut) {
     throw new Error(`Runtime test player did not exit within ${options.timeoutMs}ms and was killed. ` + "Increase --timeout, or check whether the in-game test harness is hanging.");
   }
-  if (!fs35.existsSync(options.resultsPath)) {
+  if (!fs36.existsSync(options.resultsPath)) {
     throw new Error(`Runtime test player exited (code ${exitCode}) without writing a results file to ${options.resultsPath}. ` + "Check that the in-game test harness reads GAME_CI_RUNTIME_TEST_RESULTS_PATH and writes to it before exiting.");
   }
-  const raw = fs35.readFileSync(options.resultsPath, "utf8");
+  const raw = fs36.readFileSync(options.resultsPath, "utf8");
   const results = parseRuntimeTestResults(raw);
   return { results, exitCode, timedOut };
 }
@@ -263465,7 +263717,7 @@ var init_launch_and_collect_results = () => {};
 
 // plugins/runtime-test-framework/src/runtime-test-command.ts
 import * as os6 from "node:os";
-import * as path36 from "node:path";
+import * as path38 from "node:path";
 
 class RuntimeTestCommand {
   name = "Test runtime";
@@ -263487,7 +263739,7 @@ class RuntimeTestCommand {
     if (!buildPath) {
       throw new Error("A build path is required: game-ci test-runtime <buildPath>");
     }
-    const resultsPath = options.resultsPath ?? path36.join(os6.tmpdir(), `game-ci-runtime-test-results-${Date.now()}.json`);
+    const resultsPath = options.resultsPath ?? path38.join(os6.tmpdir(), `game-ci-runtime-test-results-${Date.now()}.json`);
     const executablePath = resolvePlayerExecutable(buildPath);
     const extraArgs = options.args ? options.args.split(" ").filter(Boolean) : [];
     console.log(`Launching ${executablePath} for runtime tests (results: ${resultsPath})`);
@@ -263553,13 +263805,13 @@ var init_src2 = __esm(() => {
 });
 
 // plugins/bevy/src/bevy-project-detector.ts
-import * as fs36 from "node:fs";
-import * as path37 from "node:path";
+import * as fs37 from "node:fs";
+import * as path39 from "node:path";
 function isBevyProject(projectPath) {
-  const cargoTomlPath = path37.join(projectPath, "Cargo.toml");
-  if (!fs36.existsSync(cargoTomlPath))
+  const cargoTomlPath = path39.join(projectPath, "Cargo.toml");
+  if (!fs37.existsSync(cargoTomlPath))
     return false;
-  return hasBevyDependency(fs36.readFileSync(cargoTomlPath, "utf8"));
+  return hasBevyDependency(fs37.readFileSync(cargoTomlPath, "utf8"));
 }
 function hasBevyDependency(cargoTomlContent) {
   return /^\s*bevy\s*=/m.test(cargoTomlContent) || /^\[dependencies\.bevy\]/m.test(cargoTomlContent);
@@ -263576,23 +263828,23 @@ function readCargoPackageVersion(cargoTomlContent) {
   return packageMatch ? packageMatch[1] : null;
 }
 function readRustToolchainVersion(projectPath) {
-  const tomlPath = path37.join(projectPath, "rust-toolchain.toml");
-  if (fs36.existsSync(tomlPath)) {
-    const content = fs36.readFileSync(tomlPath, "utf8");
+  const tomlPath = path39.join(projectPath, "rust-toolchain.toml");
+  if (fs37.existsSync(tomlPath)) {
+    const content = fs37.readFileSync(tomlPath, "utf8");
     const match = /channel\s*=\s*"([^"]+)"/.exec(content);
     if (match)
       return match[1];
   }
-  const legacyPath = path37.join(projectPath, "rust-toolchain");
-  if (fs36.existsSync(legacyPath)) {
-    const content = fs36.readFileSync(legacyPath, "utf8").trim();
+  const legacyPath = path39.join(projectPath, "rust-toolchain");
+  if (fs37.existsSync(legacyPath)) {
+    const content = fs37.readFileSync(legacyPath, "utf8").trim();
     if (content)
       return content;
   }
   return "stable";
 }
 function readCargoToml(projectPath) {
-  return fs36.readFileSync(path37.join(projectPath, "Cargo.toml"), "utf8");
+  return fs37.readFileSync(path39.join(projectPath, "Cargo.toml"), "utf8");
 }
 var init_bevy_project_detector = () => {};
 
@@ -263654,8 +263906,8 @@ class CargoRunner {
 var init_cargo_runner = () => {};
 
 // plugins/bevy/src/bevy-build-command.ts
-import * as fs37 from "node:fs";
-import * as path38 from "node:path";
+import * as fs38 from "node:fs";
+import * as path40 from "node:path";
 
 class BevyBuildCommand {
   cargoRunner;
@@ -263685,16 +263937,16 @@ class BevyBuildCommand {
   }
   async execute(options) {
     const projectPath = options.projectPath || ".";
-    const absoluteProjectPath = path38.resolve(projectPath);
-    if (!fs37.existsSync(path38.join(absoluteProjectPath, "Cargo.toml"))) {
+    const absoluteProjectPath = path40.resolve(projectPath);
+    if (!fs38.existsSync(path40.join(absoluteProjectPath, "Cargo.toml"))) {
       throw new Error(`No Cargo.toml found at "${absoluteProjectPath}".`);
     }
     if (!isBevyProject(absoluteProjectPath)) {
-      throw new Error(`No bevy dependency found in "${path38.join(absoluteProjectPath, "Cargo.toml")}" - this command is Bevy-specific.`);
+      throw new Error(`No bevy dependency found in "${path40.join(absoluteProjectPath, "Cargo.toml")}" - this command is Bevy-specific.`);
     }
     const packageName = readCargoPackageName(readCargoToml(absoluteProjectPath));
     if (!packageName) {
-      throw new Error(`Could not determine the package/binary name from "${path38.join(absoluteProjectPath, "Cargo.toml")}".`);
+      throw new Error(`Could not determine the package/binary name from "${path40.join(absoluteProjectPath, "Cargo.toml")}".`);
     }
     console.log(`Building ${packageName} (cargo build${options.debug ? "" : " --release"}${options.target ? ` --target ${options.target}` : ""})`);
     const result = await this.cargoRunner.build(absoluteProjectPath, {
@@ -263706,18 +263958,18 @@ class BevyBuildCommand {
     if (!result.success) {
       throw new Error(`cargo build failed: ${result.output}`);
     }
-    const outputDir = path38.join(absoluteProjectPath, cargoOutputDir(options.target, options.debug));
+    const outputDir = path40.join(absoluteProjectPath, cargoOutputDir(options.target, options.debug));
     const binaryName = binaryFileName(packageName, options.target);
-    const binaryPath = path38.join(outputDir, binaryName);
-    if (!fs37.existsSync(binaryPath)) {
+    const binaryPath = path40.join(outputDir, binaryName);
+    if (!fs38.existsSync(binaryPath)) {
       throw new Error(`cargo build reported success but the expected binary was not found at "${binaryPath}". ` + "If your Cargo.toml defines a different [[bin]] name than the package name, this needs investigating.");
     }
     console.log(`Built ${binaryPath}`);
     if (options.outputPath) {
-      const destDir = path38.resolve(options.outputPath);
-      fs37.mkdirSync(destDir, { recursive: true });
-      const destPath = path38.join(destDir, binaryName);
-      fs37.copyFileSync(binaryPath, destPath);
+      const destDir = path40.resolve(options.outputPath);
+      fs38.mkdirSync(destDir, { recursive: true });
+      const destPath = path40.join(destDir, binaryName);
+      fs38.copyFileSync(binaryPath, destPath);
       console.log(`Copied to ${destPath}`);
     }
     return true;
@@ -263729,8 +263981,8 @@ var init_bevy_build_command = __esm(() => {
 });
 
 // plugins/bevy/src/bevy-test-command.ts
-import * as fs38 from "node:fs";
-import * as path39 from "node:path";
+import * as fs39 from "node:fs";
+import * as path41 from "node:path";
 
 class BevyTestCommand {
   cargoRunner;
@@ -263753,12 +264005,12 @@ class BevyTestCommand {
   }
   async execute(options) {
     const projectPath = options.projectPath || ".";
-    const absoluteProjectPath = path39.resolve(projectPath);
-    if (!fs38.existsSync(path39.join(absoluteProjectPath, "Cargo.toml"))) {
+    const absoluteProjectPath = path41.resolve(projectPath);
+    if (!fs39.existsSync(path41.join(absoluteProjectPath, "Cargo.toml"))) {
       throw new Error(`No Cargo.toml found at "${absoluteProjectPath}".`);
     }
     if (!isBevyProject(absoluteProjectPath)) {
-      throw new Error(`No bevy dependency found in "${path39.join(absoluteProjectPath, "Cargo.toml")}" - this command is Bevy-specific.`);
+      throw new Error(`No bevy dependency found in "${path41.join(absoluteProjectPath, "Cargo.toml")}" - this command is Bevy-specific.`);
     }
     console.log(`Testing project at ${absoluteProjectPath} (cargo test --release)`);
     const result = await this.cargoRunner.test(absoluteProjectPath, {
@@ -263915,10 +264167,10 @@ async function uploadAsset(options, uploadUrl, assetName, content, contentType) 
 }
 
 // plugins/github-release-deploy/src/github-release-deploy-command.ts
-import * as fs39 from "node:fs";
-import * as path40 from "node:path";
+import * as fs40 from "node:fs";
+import * as path42 from "node:path";
 function contentTypeFor(filePath) {
-  return CONTENT_TYPES[path40.extname(filePath).toLowerCase()] ?? "application/octet-stream";
+  return CONTENT_TYPES[path42.extname(filePath).toLowerCase()] ?? "application/octet-stream";
 }
 
 class GithubReleaseDeployCommand {
@@ -263955,7 +264207,7 @@ class GithubReleaseDeployCommand {
     if (!buildPath) {
       throw new Error("A build path is required: game-ci deploy github-release <buildPath>");
     }
-    if (!fs39.existsSync(buildPath)) {
+    if (!fs40.existsSync(buildPath)) {
       throw new Error(`Build path does not exist: ${buildPath}`);
     }
     const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
@@ -263992,7 +264244,7 @@ class GithubReleaseDeployCommand {
         console.log(`Replacing existing asset "${file.assetName}".`);
         await deleteAsset(apiOptions, existing.id);
       }
-      const content = fs39.readFileSync(file.absolutePath);
+      const content = fs40.readFileSync(file.absolutePath);
       await uploadAsset(apiOptions, release.upload_url, file.assetName, content, contentTypeFor(file.absolutePath));
       console.log(`Uploaded "${file.assetName}" (${content.byteLength} bytes).`);
     }
@@ -264000,16 +264252,16 @@ class GithubReleaseDeployCommand {
     return true;
   }
   collectFiles(buildPath, assetNameOverride) {
-    const absoluteBuildPath = path40.resolve(buildPath);
-    const stat = fs39.statSync(absoluteBuildPath);
+    const absoluteBuildPath = path42.resolve(buildPath);
+    const stat = fs40.statSync(absoluteBuildPath);
     if (stat.isFile()) {
-      return [{ absolutePath: absoluteBuildPath, assetName: assetNameOverride || path40.basename(absoluteBuildPath) }];
+      return [{ absolutePath: absoluteBuildPath, assetName: assetNameOverride || path42.basename(absoluteBuildPath) }];
     }
     if (assetNameOverride) {
       throw new Error("--assetName is only valid when buildPath is a single file, not a directory.");
     }
-    return fs39.readdirSync(absoluteBuildPath, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => ({
-      absolutePath: path40.join(absoluteBuildPath, entry.name),
+    return fs40.readdirSync(absoluteBuildPath, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => ({
+      absolutePath: path42.join(absoluteBuildPath, entry.name),
       assetName: entry.name
     }));
   }
@@ -264104,7 +264356,7 @@ class ButlerRunner {
 var init_butler_runner = () => {};
 
 // plugins/itch-deploy/src/itch-deploy-command.ts
-import * as fs40 from "node:fs";
+import * as fs41 from "node:fs";
 
 class ItchDeployCommand {
   name = "Deploy itch";
@@ -264137,7 +264389,7 @@ class ItchDeployCommand {
     if (!buildPath) {
       throw new Error("A build path is required: game-ci deploy itch <buildPath>");
     }
-    if (!fs40.existsSync(buildPath)) {
+    if (!fs41.existsSync(buildPath)) {
       throw new Error(`Build path does not exist: ${buildPath}`);
     }
     if (!process.env.BUTLER_API_KEY) {
@@ -264379,8 +264631,8 @@ function serializeCsv(table) {
 }
 
 // plugins/pseudo-localization/src/pseudo-localize-command.ts
-import * as fs41 from "node:fs";
-import * as path41 from "node:path";
+import * as fs42 from "node:fs";
+import * as path43 from "node:path";
 
 class PseudoLocalizeCommand {
   name = "Pseudo-localize";
@@ -264407,7 +264659,7 @@ class PseudoLocalizeCommand {
     if (!projectPath) {
       throw new Error("A project path is required: game-ci pseudo-localize <projectPath>");
     }
-    if (!fs41.existsSync(projectPath)) {
+    if (!fs42.existsSync(projectPath)) {
       throw new Error(`Project path does not exist: ${projectPath}`);
     }
     const sourceLocale = options.sourceLocale ?? "en";
@@ -264415,7 +264667,7 @@ class PseudoLocalizeCommand {
     const expansionFactor = options.expansionFactor ?? 1.3;
     const sourceFile = this.findSourceFile(projectPath, sourceLocale);
     const format = detectFormat(sourceFile);
-    const table = parseTable(fs41.readFileSync(sourceFile, "utf8"), format);
+    const table = parseTable(fs42.readFileSync(sourceFile, "utf8"), format);
     const keys = Object.keys(table);
     if (keys.length === 0) {
       throw new Error(`Source table "${sourceFile}" contains no strings.`);
@@ -264424,17 +264676,17 @@ class PseudoLocalizeCommand {
     for (const [key, value] of Object.entries(table)) {
       pseudoTable[key] = pseudoLocalize(value, { expansionFactor });
     }
-    const outputDir = options.outputPath ? path41.resolve(options.outputPath) : path41.resolve(projectPath);
-    fs41.mkdirSync(outputDir, { recursive: true });
-    const outputFile = path41.join(outputDir, `${outputLocale}.${format}`);
-    fs41.writeFileSync(outputFile, serializeTable(pseudoTable, format), "utf8");
+    const outputDir = options.outputPath ? path43.resolve(options.outputPath) : path43.resolve(projectPath);
+    fs42.mkdirSync(outputDir, { recursive: true });
+    const outputFile = path43.join(outputDir, `${outputLocale}.${format}`);
+    fs42.writeFileSync(outputFile, serializeTable(pseudoTable, format), "utf8");
     console.log(`Pseudo-localized ${keys.length} string(s) from "${sourceFile}" to "${outputFile}".`);
     return true;
   }
   findSourceFile(projectPath, sourceLocale) {
     for (const extension of ["json", "csv"]) {
-      const candidate = path41.join(projectPath, `${sourceLocale}.${extension}`);
-      if (fs41.existsSync(candidate))
+      const candidate = path43.join(projectPath, `${sourceLocale}.${extension}`);
+      if (fs42.existsSync(candidate))
         return candidate;
     }
     throw new Error(`No source localization table found for locale "${sourceLocale}" in "${projectPath}" (looked for ${sourceLocale}.json and ${sourceLocale}.csv).`);
@@ -264591,9 +264843,9 @@ class WindowsSigner {
 var init_windows_signer = () => {};
 
 // plugins/code-signing/src/sign-command.ts
-import * as fs42 from "node:fs";
+import * as fs43 from "node:fs";
 import * as os7 from "node:os";
-import * as path42 from "node:path";
+import * as path44 from "node:path";
 
 class SignCommand {
   macosSigner;
@@ -264634,7 +264886,7 @@ class SignCommand {
     if (!buildPath) {
       throw new Error("A build path is required: game-ci sign <buildPath>");
     }
-    if (!fs42.existsSync(buildPath)) {
+    if (!fs43.existsSync(buildPath)) {
       throw new Error(`Build path does not exist: ${buildPath}`);
     }
     if (options.platform === "macos") {
@@ -264669,14 +264921,14 @@ class SignCommand {
     if (!appleId || !teamId || !appSpecificPassword) {
       throw new Error("$APPLE_ID, $APPLE_TEAM_ID, and $APPLE_APP_SPECIFIC_PASSWORD must all be set as environment variables to notarize " + "(never as CLI arguments), or pass --notarize=false to sign without notarizing.");
     }
-    const zipPath = path42.join(os7.tmpdir(), `${path42.basename(appPath)}-${Date.now()}.zip`);
+    const zipPath = path44.join(os7.tmpdir(), `${path44.basename(appPath)}-${Date.now()}.zip`);
     const dittoResult = await this.macosSigner.ditto(appPath, zipPath);
     if (!dittoResult.success) {
       throw new Error(`Failed to zip "${appPath}" for notarization: ${dittoResult.output}`);
     }
     console.log("Submitting for notarization (this can take several minutes)...");
     const notarizeResult = await this.macosSigner.notarize({ archivePath: zipPath, appleId, teamId, appSpecificPassword });
-    fs42.rmSync(zipPath, { force: true });
+    fs43.rmSync(zipPath, { force: true });
     if (!notarizeResult.success) {
       throw new Error(`Notarization failed: ${notarizeResult.output}`);
     }
@@ -264788,11 +265040,11 @@ function parseWorkshopOutput(output, exitCode) {
 
 // plugins/steam-workshop/src/workshop-cmd-runner.ts
 import { spawn as spawn12 } from "node:child_process";
-import * as fs43 from "node:fs";
+import * as fs44 from "node:fs";
 function findLocalSteamCmd2(explicitPath) {
   if (explicitPath)
-    return fs43.existsSync(explicitPath) ? explicitPath : null;
-  return LOCAL_STEAMCMD_CANDIDATES2.find((candidate) => fs43.existsSync(candidate)) ?? null;
+    return fs44.existsSync(explicitPath) ? explicitPath : null;
+  return LOCAL_STEAMCMD_CANDIDATES2.find((candidate) => fs44.existsSync(candidate)) ?? null;
 }
 function runProcess5(spawnFn, command, args) {
   return new Promise((resolve, reject) => {
@@ -264850,8 +265102,8 @@ var init_workshop_cmd_runner = __esm(() => {
 });
 
 // plugins/steam-workshop/src/steam-workshop-command.ts
-import * as fs44 from "node:fs";
-import * as path43 from "node:path";
+import * as fs45 from "node:fs";
+import * as path45 from "node:path";
 
 class SteamWorkshopCommand {
   name = "Deploy steam workshop";
@@ -264884,7 +265136,7 @@ class SteamWorkshopCommand {
     if (!itemPath) {
       throw new Error("An item path is required: game-ci deploy steam-workshop <itemPath>");
     }
-    if (!fs44.existsSync(itemPath)) {
+    if (!fs45.existsSync(itemPath)) {
       throw new Error(`Item path does not exist: ${itemPath}`);
     }
     const username = process.env.STEAM_USERNAME;
@@ -264894,7 +265146,7 @@ class SteamWorkshopCommand {
     }
     const appId = options.appId;
     const mode = options.mode ?? "auto";
-    const absoluteItemPath = path43.resolve(itemPath);
+    const absoluteItemPath = path45.resolve(itemPath);
     const contentFolder = mode === "docker" ? "/build" : absoluteItemPath.replace(/\\/g, "/");
     const vdf = generateWorkshopItemVdf({
       appId,
@@ -264906,7 +265158,7 @@ class SteamWorkshopCommand {
       visibility: options.visibility ?? 0,
       publishedFileId: options.publishedFileId
     });
-    fs44.writeFileSync(path43.join(absoluteItemPath, VDF_FILE_NAME), vdf, "utf8");
+    fs45.writeFileSync(path45.join(absoluteItemPath, VDF_FILE_NAME), vdf, "utf8");
     const action = options.publishedFileId ? `Updating Workshop item ${options.publishedFileId}` : "Publishing a new Workshop item";
     console.log(`${action} for app ${appId} from ${absoluteItemPath}`);
     const runner = new WorkshopCmdRunner;
@@ -269156,6 +269408,11 @@ class ReturnLicenseCommand extends CommandBase {
   }
 }
 
+// src/command/orchestrate/unity-orchestrate-command.ts
+import { existsSync as existsSync8, realpathSync, renameSync, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "node:fs";
+import { randomUUID as randomUUID7 } from "node:crypto";
+import path34 from "node:path";
+
 // src/command-options/remote-options.ts
 class RemoteOptions {
   static async configure(yargs) {
@@ -269200,6 +269457,31 @@ class OrchestrateBuildOptions {
       description: "Trusted Unity Bee assembly response files in dependency order for --compileOnly",
       type: "string",
       array: true
+    }).option("compileResponseDir", {
+      description: "Trusted single-target Bee directory to discover during snapshot capture",
+      type: "string"
+    }).option("compileScope", {
+      description: "Match a caller-defined target and variant on snapshot capture and replay",
+      type: "string"
+    }).option("compileChanged", {
+      description: "Compile changed snapshot sources and their consumers",
+      type: "boolean"
+    }).option("compileAssembly", {
+      description: "Select captured assembly names and their consumers",
+      type: "string",
+      array: true
+    }).option("compileMaxAssemblies", {
+      description: "Maximum assemblies (default 8 during selective replay)",
+      type: "number"
+    }).option("compileMaxSources", {
+      description: "Maximum changed sources (default 32 during selective replay)",
+      type: "number"
+    }).option("compileTimeoutSeconds", {
+      description: "Compilation deadline in seconds (default 120 during selective replay)",
+      type: "number"
+    }).option("compileReport", {
+      description: "Write the compile outcome to an absolute external JSON path",
+      type: "string"
     }).option("targetPlatform", {
       description: "The platform to build your project for. Defaults to StandaloneLinux64.",
       type: "string",
@@ -269268,6 +269550,14 @@ class OrchestrateBuildOptions {
 class UnityOrchestrateCommand extends CommandBase {
   async execute(options) {
     await Promise.resolve().then(() => init_cli_plugin());
+    const projectPath = String(options.projectPath || ".");
+    const scope = options.compileScope === undefined ? undefined : String(options.compileScope);
+    if (options.compileResponseDir !== undefined && !options.captureCompilerSnapshot)
+      throw new Error("--compile-response-dir requires --capture-compiler-snapshot");
+    if (scope !== undefined && !options.captureCompilerSnapshot && !options.compileOnly)
+      throw new Error("--compile-scope requires capture or replay");
+    if (!options.compileOnly && (options.compileChanged || options.compileAssembly || options.compileReport || options.compileMaxAssemblies !== undefined || options.compileMaxSources !== undefined || options.compileTimeoutSeconds !== undefined))
+      throw new Error("Compiler selection and reporting require --compile-only");
     if (options.seedSubmodulesFrom) {
       if (options.captureCompilerSnapshot || options.compileOnly || options.compilerSnapshot) {
         throw new Error("Seed submodules separately before checkout and compilation");
@@ -269279,19 +269569,50 @@ class UnityOrchestrateCommand extends CommandBase {
     if (options.captureCompilerSnapshot) {
       if (options.compileOnly || options.compilerSnapshot)
         throw new Error("Capture and replay require separate invocations");
-      const generation = captureUnityCompilerSnapshot(String(options.projectPath || "."), String(options.captureCompilerSnapshot), options.compileResponse || []);
+      const generation = captureUnityCompilerSnapshot(String(options.projectPath || "."), String(options.captureCompilerSnapshot), options.compileResponse || [], { scope, responseDirectory: options.compileResponseDir });
       log.info("Captured compiler snapshot " + generation);
       return true;
     }
     if (options.compilerSnapshot && !options.compileOnly)
       throw new Error("--compilerSnapshot requires --compileOnly");
     if (options.compileOnly === true) {
-      return checkUnityAssemblies({
-        projectPath: String(options.projectPath || "."),
+      const snapshot = options.compilerSnapshot ? String(options.compilerSnapshot) : undefined;
+      const file = options.compileReport ? String(options.compileReport) : undefined;
+      if (file) {
+        const dir = realpathSync(path34.dirname(file));
+        if (!path34.isAbsolute(file) || !file.endsWith(".json") || [projectPath, snapshot].some((root) => {
+          if (!root)
+            return false;
+          const rel = path34.relative(existsSync8(root) ? realpathSync(root) : path34.resolve(root), dir);
+          return !(path34.isAbsolute(rel) || rel === ".." || rel.startsWith(".." + path34.sep));
+        }))
+          throw new Error("Use an absolute .json report outside the project and compiler store");
+      }
+      const report = await runUnityCompileCheck({
+        projectPath,
+        scope,
+        snapshot,
+        changedOnly: options.compileChanged === true,
+        assemblies: options.compileAssembly,
+        maxAssemblies: options.compileMaxAssemblies,
+        maxSources: options.compileMaxSources,
+        timeoutSeconds: options.compileTimeoutSeconds,
         compilerPath: String(options.compilerPath || ""),
-        snapshot: options.compilerSnapshot ? String(options.compilerSnapshot) : undefined,
         responses: options.compileResponse || []
       });
+      if (file) {
+        const temporary = file + "." + randomUUID7();
+        try {
+          writeFileSync4(temporary, JSON.stringify(report, null, 2), { flag: "wx" });
+          renameSync(temporary, file);
+        } finally {
+          rmSync4(temporary, { force: true });
+        }
+      }
+      if (!file && report.status === "SKIP")
+        throw new Error(report.reason);
+      log.info("Compiler " + report.status + " | " + report.reason);
+      return report.status === "PASS" || report.status === "UNCHANGED";
     }
     const buildParameters = createBuildParametersFromCliOptions(options);
     const baseImage = new ImageTag(buildParameters);
@@ -270099,7 +270420,7 @@ var unrealPlugin = {
 
 // src/plugin/builtin/roblox-plugin.ts
 import { spawnSync as spawnSync4 } from "node:child_process";
-import { existsSync as existsSync8, mkdirSync as mkdirSync4, readFileSync as readFileSync10, statSync as statSync5, writeFileSync as writeFileSync4 } from "node:fs";
+import { existsSync as existsSync9, mkdirSync as mkdirSync4, readFileSync as readFileSync10, statSync as statSync5, writeFileSync as writeFileSync5 } from "node:fs";
 import { dirname as dirname5, resolve as resolve6 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 function run(tool, args, cwd) {
@@ -270181,7 +270502,7 @@ class RobloxCommand extends CommandBase {
       if (options.publishResult) {
         const output = resolve6(String(options.publishResult));
         mkdirSync4(dirname5(output), { recursive: true });
-        writeFileSync4(output, JSON.stringify(result, null, 2));
+        writeFileSync5(output, JSON.stringify(result, null, 2));
       }
       console.log(JSON.stringify(result));
       return true;
@@ -270203,12 +270524,12 @@ class RobloxCommand extends CommandBase {
     const logs = await cloud(`cloud/v2/${taskPath}/logs`);
     const report = resolve6(String(options.reportPath));
     mkdirSync4(dirname5(report), { recursive: true });
-    writeFileSync4(report, JSON.stringify({ task, logs }, null, 2));
+    writeFileSync5(report, JSON.stringify({ task, logs }, null, 2));
     if (options.junitPath) {
       const junit = resolve6(String(options.junitPath));
       const failed = task.state !== "COMPLETE";
       mkdirSync4(dirname5(junit), { recursive: true });
-      writeFileSync4(junit, [
+      writeFileSync5(junit, [
         '<?xml version="1.0" encoding="UTF-8"?>',
         `<testsuite name="Roblox Open Cloud" tests="1" failures="${Number(failed)}">`,
         '<testcase classname="Roblox" name="Luau execution task">',
@@ -270227,7 +270548,7 @@ var robloxPlugin = {
     name: "roblox",
     detect(projectPath) {
       const config = projectPath.endsWith(".project.json") ? projectPath : resolve6(projectPath, "default.project.json");
-      if (!existsSync8(config))
+      if (!existsSync9(config))
         return null;
       try {
         const project = JSON.parse(readFileSync10(config, "utf8"));

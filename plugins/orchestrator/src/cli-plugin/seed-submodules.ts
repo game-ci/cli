@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 function git(cwd: string, ...args: string[]) {
   // Avoid inheriting repository overrides from runners or parent Git hooks.
   const env = { ...process.env };
-  for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key];
+  for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key];
   return execFileSync('git', ['--no-replace-objects', '--literal-pathspecs', ...args], {
     cwd,
     encoding: 'utf8',
@@ -106,6 +106,14 @@ export function seedSubmodulePins(child: string, parent: string) {
         counts.skipped++;
         continue;
       }
+      const pinRef = 'refs/game-ci/parent-pin';
+      try {
+        git(to, 'symbolic-ref', '-q', pinRef);
+        counts.skipped++;
+        continue;
+      } catch (error) {
+        if ((error as { status?: number }).status !== 1) throw error;
+      }
       git(
         to,
         'fetch',
@@ -116,8 +124,9 @@ export function seedSubmodulePins(child: string, parent: string) {
         '--no-write-commit-graph',
         '--',
         from,
-        '+' + oid + ':refs/game-ci/parent-pin',
+        oid,
       );
+      git(to, 'update-ref', '--no-deref', pinRef, oid);
       git(to, 'cat-file', '-e', oid + '^{commit}');
       counts.seeded++;
     } catch {

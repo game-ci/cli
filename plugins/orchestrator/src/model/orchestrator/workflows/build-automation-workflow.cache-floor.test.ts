@@ -99,6 +99,21 @@ function stubProviderToSucceed(): void {
   vi.spyOn(ContainerHookService, 'RunPostBuildSteps').mockResolvedValue('');
 }
 
+it('requires this generation run marker before banking failed import evidence', () => {
+  Orchestrator.buildParameters = makeBuildParameters();
+  const analyze = () => BuildAutomationWorkflow['analyzeRunForCacheFloor']('current');
+  try {
+    writeJobLog('GAME_CI_START:old\nRefresh completed\n');
+    expect(analyze()).toBeUndefined();
+    writeJobLog('Refresh completed\nGAME_CI_START:current\nRUNSTEPS_EXIT_CODE:1\n');
+    expect(analyze()?.importCompleted).toBe(false);
+    writeJobLog('GAME_CI_START:current\nRefresh completed\nRUNSTEPS_EXIT_CODE:1\n');
+    expect(analyze()?.importCompleted).toBe(true);
+  } finally {
+    fs.rmSync(LOG_FILE, { force: true });
+  }
+});
+
 describe('BuildAutomationWorkflow cache-floor-on-failure wiring (isBareLocalProvider only)', () => {
   afterEach(() => {
     Orchestrator.buildParameters = undefined as any;

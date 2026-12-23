@@ -47,6 +47,39 @@ export class OrchestrateBuildOptions implements IOptions {
         type: 'string',
         array: true,
       })
+      .option('compileResponseDir', {
+        description: 'Trusted single-target Bee directory to discover during snapshot capture',
+        type: 'string',
+      })
+      .option('compileScope', {
+        description: 'Match a caller-defined target and variant on snapshot capture and replay',
+        type: 'string',
+      })
+      .option('compileChanged', {
+        description: 'Compile changed snapshot sources and their consumers',
+        type: 'boolean',
+      })
+      .option('compileAssembly', {
+        description: 'Select captured assembly names and their consumers',
+        type: 'string',
+        array: true,
+      })
+      .option('compileMaxAssemblies', {
+        description: 'Maximum assemblies (default 8 during selective replay)',
+        type: 'number',
+      })
+      .option('compileMaxSources', {
+        description: 'Maximum changed sources (default 32 during selective replay)',
+        type: 'number',
+      })
+      .option('compileTimeoutSeconds', {
+        description: 'Compilation deadline in seconds (default 120 during selective replay)',
+        type: 'number',
+      })
+      .option('compileReport', {
+        description: 'Write the compile outcome to an absolute external JSON path',
+        type: 'string',
+      })
       .option('targetPlatform', {
         description: 'The platform to build your project for. Defaults to StandaloneLinux64.',
         type: 'string',

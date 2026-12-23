@@ -94,4 +94,11 @@ export { default as Orchestrator } from '../model/orchestrator/orchestrator';
 export { ImageTag } from '../model/image-tag';
 export { seedSubmodulePins } from './seed-submodules';
 export { captureUnityCompilerSnapshot } from './compiler-snapshot';
-export { checkUnityAssemblies, type CompilerCheck } from './compiler-check';
+export type { CompilerCaptureOptions, CompilerSelection } from './compiler-graph';
+export {
+  checkUnityAssemblies,
+  runUnityCompileCheck,
+  type CompilerCheck,
+  type CompilerHooks,
+  type CompilerReport,
+} from './compiler-check';

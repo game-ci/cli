@@ -40,7 +40,7 @@ the check. The original cached assemblies are left in place.
 
 ## Scope and fallback
 
-This checks the supplied assembly list. It does not discover changed files,
+Direct response replay checks the supplied list. It does not discover edits,
 regenerate the Unity assembly graph, reproduce IL postprocessing, run Editor
 tests or produce a player. Include affected downstream assemblies. Use the
 normal build path for source additions, deletions, assembly definition or
@@ -51,6 +51,7 @@ The same service is exported as `checkUnityAssemblies` from
 `@game-ci/orchestrator/cli-plugin`. Pass `projectPath`, `compilerPath` and
 `responses` in one object. A compiler error returns false and invalid inputs
 raise an exception.
+
 ## Capture and replay a trusted snapshot
 
 After a successful Unity build, while the original outputs and Bee files are
@@ -81,7 +82,7 @@ analyzer configs, rulesets and additional files named by supported single-path
 switches, up to 1 GiB of unique input paths. It records ordinary sources
 relative to the checkout. Replay reads those sources from the current job.
 The checks compare source membership and assembly configuration beneath Assets
-and Packages, the package manifests and ProjectVersion.txt. Linked trees are
+and Packages, the package manifests and ProjectSettings. Linked trees are
 unsupported. Use the full build when the graph changes or a custom compiler
 option, external generator, local package or analyzer dependency cannot be
 reproduced from this snapshot.
@@ -93,6 +94,69 @@ detect damage, not malicious writers. Mount the entire store read-only for
 PR workers. Serialize captures per store and remove obsolete generations and
 abandoned staging directories during maintenance when no readers are active.
 
-Snapshot schema 2 preserves relative paths for analyzer configurations and
+Snapshot schema 3 preserves relative paths for analyzer configurations and
 source trees. Keep analyzer configurations inside the project. A changed
 configuration or a snapshot from the earlier schema requires fresh capture.
+
+## Check an affected subset
+
+Capture once after a trusted build. Choose a single clean Bee target directory
+containing complete, top-level assembly responses for that build. Discovery
+orders them by references. If the directory contains stale outputs, multiple
+targets or incomplete assembly lists, supply explicit ordered responses instead.
+Use a different store per compiler and variant. The scope label must match
+exactly on replay. Recapture preview schemas 1 and 2 before use.
+
+```sh
+game-ci orchestrate ./game --capture-compiler-snapshot /trusted/client-linux \
+  --compile-response-dir Library/Bee/artifacts/example.dag --compile-scope client-linux
+
+game-ci orchestrate ./game --compile-only --compiler-path /trusted/csc.dll \
+  --compiler-snapshot /trusted/client-linux --compile-scope client-linux \
+  --compile-changed --compile-report /tmp/game-ci-check.json
+```
+
+Selective replay hashes existing C# files under Assets and Packages, including
+initialized Git submodules. It compares bytes against capture, independent
+of branch names or Git history. Add or replace `--compile-changed` with
+`--compile-assembly Core Gameplay` to include specific assembly names. A
+manual selection alone checks those targets even if other files changed.
+The checker includes captured downstream consumers and the references needed
+to compile them. It cannot infer dependencies absent from the supplied set.
+Use `--compile-max-sources 32`, `--compile-max-assemblies 8` and
+`--compile-timeout-seconds 120` to adjust the selective defaults. The deadline
+includes preparation and bounds compiler processes, without interrupting file
+reads. Full replay has no default selection or time budget.
+
+Choose an existing directory outside the project and store for an absolute
+JSON report path. Only PASS and UNCHANGED succeed. FAIL records a nonzero
+compiler exit. SKIP means validation could not run to completion, for example
+when the scope, source membership or assembly graph changed, a changed source
+has no captured owner, an input is missing or a budget was exceeded. Route
+SKIP to your own fallback job. Avoid reusing a previous job's report path.
+
+## Integrate the orchestrator API
+
+```ts
+import { captureUnityCompilerSnapshot, runUnityCompileCheck } from '@game-ci/orchestrator/cli-plugin'
+
+// Trusted build step only
+captureUnityCompilerSnapshot('./game', '/trusted/client-linux', [], {
+  responseDirectory: 'Library/Bee/artifacts/example.dag', scope: 'client-linux',
+})
+
+// Separate compiler job with a read-only store
+const report = await runUnityCompileCheck({
+  projectPath: './game', compilerPath: '/trusted/csc.dll',
+  snapshot: '/trusted/client-linux', scope: 'client-linux', changedOnly: true,
+}, { onAssembly: console.log, onDiagnostic: console.error })
+if (report.status === 'FAIL' || report.status === 'SKIP') process.exitCode = 1
+```
+
+`CompilerReport` includes the generation when available, changed sources,
+planned and completed assembly names, status, reason, elapsed milliseconds and
+up to 100 diagnostic lines of 2048 characters each. Use `CompilerHooks` to
+stream output. Compiler subprocesses receive a minimal system environment.
+This is not a sandbox. Keep the checkout, executable search path and job
+permissions isolated from trusted publication. Rebuild with Unity after
+changes to external generator inputs or settings outside the captured graph.

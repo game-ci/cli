@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { captureUnityCompilerSnapshot, checkUnityAssemblies } from "@game-ci/orchestrator/cli-plugin";
+import { UnityOrchestrateCommand } from "./unity-orchestrate-command.ts";
+import {
+  captureUnityCompilerSnapshot,
+  checkUnityAssemblies,
+  runUnityCompileCheck,
+} from "@game-ci/orchestrator/cli-plugin";
 
 describe("compiler snapshot lifecycle", () => {
   let temp: string, root: string, snapshot: string;
@@ -63,6 +68,128 @@ describe("compiler snapshot lifecycle", () => {
     writeFileSync(config, "[*.cs]\n");
     rmSync(path.join(root, ".globalconfig"));
     await expect(check()).rejects.toThrow(/graph changed/);
+  });
+
+  it("checks additional project inputs before declaring a snapshot unchanged", async () => {
+    const input = path.join(root, "Assets", "generator.txt");
+    writeFileSync(input, "old");
+    const rsp = path.join(root, "input.rsp");
+    writeFileSync(rsp, readFileSync(rsp, "utf8") + "-additionalfile:Assets/generator.txt\n");
+    capture();
+    writeFileSync(input, "new");
+    expect(
+      await runUnityCompileCheck({ projectPath: root, compilerPath: "missing", snapshot, changedOnly: true }),
+    ).toMatchObject({ status: "SKIP", reason: expect.stringContaining("project input changed") });
+  });
+
+  function graphFixture() {
+    const responseDirectory = "Library/Example.dag";
+    mkdirSync(path.join(root, responseDirectory));
+    for (const [name, src] of [
+      ["Base", "public class Base {public static int X => 2;}"],
+      ["App", "public class App {public int V => Base.X;}"],
+      ["Unused", "public class Unused {}"],
+    ]) {
+      writeFileSync(path.join(root, "Assets", name + ".cs"), src);
+      writeFileSync(path.join(root, name + ".dll"), "old");
+      writeFileSync(
+        path.join(root, responseDirectory, name + ".rsp"),
+        [
+          "-nologo",
+          "-nostdlib",
+          "-target:library",
+          "-out:" + name + ".dll",
+          "Assets/" + name + ".cs",
+          ...(name === "App" ? ["-r:Base.dll"] : []),
+          ...(reference ? ['-r:"' + reference + '"'] : []),
+        ].join("\n"),
+      );
+    }
+    const generation = captureUnityCompilerSnapshot(root, snapshot, [], { responseDirectory, scope: "client" });
+    rmSync(path.join(root, "Library"), { recursive: true });
+    return {
+      generation,
+      check: { projectPath: root, snapshot, compilerPath: compiler || "missing", scope: "client", changedOnly: true },
+    };
+  }
+
+  it("fails closed for mismatches, unknown sources, budgets and uncaptured assembly names", async () => {
+    const { check, generation } = graphFixture();
+    expect(await runUnityCompileCheck(check)).toMatchObject({ status: "UNCHANGED", generation, assemblies: [] });
+    expect(await runUnityCompileCheck({ ...check, scope: "server" })).toMatchObject({
+      status: "SKIP",
+      reason: expect.stringContaining("scope"),
+    });
+    expect(await runUnityCompileCheck({ ...check, assemblies: ["Missing"] })).toMatchObject({
+      status: "SKIP",
+      reason: expect.stringContaining("Unknown"),
+    });
+    expect(await runUnityCompileCheck({ ...check, assemblies: ["App"], maxAssemblies: 1 })).toMatchObject({
+      status: "SKIP",
+      reason: expect.stringContaining("Assembly budget"),
+    });
+    writeFileSync(path.join(root, "Assets", "Game.cs"), "class Game{}");
+    expect(await runUnityCompileCheck(check)).toMatchObject({
+      status: "SKIP",
+      reason: expect.stringContaining("outside captured"),
+    });
+    writeFileSync(path.join(root, "Assets", "App.cs"), "class App{}");
+    expect(await runUnityCompileCheck({ ...check, maxSources: 1 })).toMatchObject({
+      status: "SKIP",
+      reason: expect.stringContaining("source budget"),
+    });
+    const compileReport = path.join(temp, "report.json");
+    const cmd = new UnityOrchestrateCommand("orchestrate");
+    expect(
+      await cmd.execute({
+        projectPath: root,
+        compileOnly: true,
+        compilerPath: "missing",
+        compilerSnapshot: snapshot,
+        compileChanged: true,
+        compileScope: "client",
+        compileReport,
+      } as any),
+    ).toBe(false);
+    expect(JSON.parse(readFileSync(compileReport, "utf8")).status).toBe("SKIP");
+  });
+
+  it.skipIf(!compiler || !reference)("compiles fresh dependency closures and reports downstream failures", async () => {
+    const { check } = graphFixture();
+    const seen: string[] = [],
+      diagnostics: string[] = [];
+    const hooks = {
+      onAssembly: (name: string) => seen.push(name),
+      onDiagnostic: (line: string) => diagnostics.push(line),
+    };
+    expect(await runUnityCompileCheck({ ...check, assemblies: ["App"] }, hooks)).toMatchObject({
+      status: "PASS",
+      completed: ["Base", "App"],
+    });
+    expect(seen).toEqual(["Base", "App"]);
+    writeFileSync(path.join(root, "Assets", "Base.cs"), "public class Base{}");
+    expect(await runUnityCompileCheck(check, hooks)).toMatchObject({
+      status: "FAIL",
+      changedSources: ["Assets/Base.cs"],
+      assemblies: ["Base", "App"],
+      completed: ["Base"],
+    });
+    expect(diagnostics.join("\n")).toContain("CS0117");
+  });
+
+  it.skipIf(!compiler || !reference)("rebases absolute global analyzer paths", async () => {
+    const rsp = path.join(root, "input.rsp");
+    const src = path.join(root, "Assets", "Game.cs");
+    writeFileSync(
+      path.join(root, ".globalconfig"),
+      "is_global = true\n[" + src.replaceAll("\\", "/") + "]\ndotnet_diagnostic.CS0168.severity = error\n",
+    );
+    writeFileSync(rsp, readFileSync(rsp, "utf8") + '-analyzerconfig:.globalconfig\n-r:"' + reference + '"\n');
+    capture();
+    writeFileSync(src, "public class Game { public void M() { int unused; } }");
+    expect(
+      (await runUnityCompileCheck({ projectPath: root, snapshot, compilerPath: compiler! })).diagnostics.join("\n"),
+    ).toContain("error CS0168");
   });
 
   it.skipIf(!compiler || !reference)("applies scoped analyzer rules to current sources after replay", async () => {
