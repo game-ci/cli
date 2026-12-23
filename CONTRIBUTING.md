@@ -30,7 +30,8 @@ Steps to be performed to submit a pull request:
 #### Pull Request Prerequisites
 
 You have [Bun](https://bun.sh/) at the version in `package.json`'s `packageManager`, [Node](https://nodejs.org/),
-[PowerShell 7](https://aka.ms/install-powershell) (`pwsh`), the [.NET SDK](https://dotnet.microsoft.com/download) and
+[PowerShell 7](https://aka.ms/install-powershell) (`pwsh`), the [.NET SDK](https://dotnet.microsoft.com/download),
+[jq](https://jqlang.org/) and
 the [GitHub CLI](https://cli.github.com/) (`gh`, signed in or with `GH_TOKEN` set) installed: the Tests job runs scripts
 with each of them.
 
