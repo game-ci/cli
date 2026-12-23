@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LocalCacheService } from './local-cache-service';
 import { LibraryGenerations, type LibraryPolicy } from './library-generations';
 
 describe('Library generations on disk', () => {
@@ -26,7 +27,10 @@ describe('Library generations on disk', () => {
   const clear = () => fs.rmSync(library, { force: true, recursive: true });
   function entries() {
     const version = path.join(root, 'library-v1');
-    const family = path.join(version, fs.readdirSync(version)[0]);
+    const family = path.join(
+      version,
+      fs.readdirSync(version).find((name) => !name.startsWith('.'))!,
+    );
     const slot = path.join(family, fs.readdirSync(family)[0]);
     return fs.readdirSync(slot).map((name) => path.join(slot, name));
   }
@@ -71,6 +75,20 @@ describe('Library generations on disk', () => {
       expect(item()).toBe('work');
     },
   );
+
+  it('only exempts an explicitly managed store from legacy cleanup', async () => {
+    const version = path.join(root, 'library-v1');
+    fs.mkdirSync(version, { recursive: true });
+    fs.utimesSync(version, 1, 1);
+    await LocalCacheService.garbageCollect(root, 1);
+    expect(fs.existsSync(version)).toBe(false);
+    const generations = begin();
+    imported('cache');
+    generations.publish();
+    fs.utimesSync(version, 1, 1);
+    await LocalCacheService.garbageCollect(root, 1);
+    expect(entries()).toHaveLength(1);
+  });
 
   it('is inert by default and rejects unsafe policies', () => {
     expect(LibraryGenerations.begin('', {})).toBeUndefined();

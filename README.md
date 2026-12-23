@@ -46,7 +46,12 @@ game-ci build --engine unity --projectPath ./my-project
 game-ci orchestrate --providerStrategy local-docker
 ```
 
-## Faster local Unity jobs
+## Optional Unity Library generations
+
+**Already caching Unity?** Keep your current commands. No runner or provider
+switches strategies automatically. The option below replaces the orchestrator's
+legacy local Library transfer for that invocation. Its LFS and UPM settings
+stay independent.
 
 **Fresh hosted worker?** Keep the standard build above. A local cache will
 disappear with that worker. Use your CI or cloud provider's storage for reuse.

@@ -464,7 +464,7 @@ export function configureOrchestratorOptions(yargs: any): void {
   // --- Local cache (Library/LFS, bare-host `local`/`local-system` providers) ---
   yargs.option('libraryCachePolicy', {
     description:
-      'Unity Library cache: retained keeps the workspace, rotate moves it, off disables generations, or supply JSON',
+      'Optional Unity Library generations (default unchanged). retained copies, rotate moves, JSON customizes, off cancels only this policy',
     type: 'string',
   });
   yargs.option('localCacheEnabled', {

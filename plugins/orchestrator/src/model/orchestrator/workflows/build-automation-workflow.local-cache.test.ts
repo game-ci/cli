@@ -96,6 +96,23 @@ describe('BuildAutomationWorkflow local cache wiring (isBareLocalProvider only)'
     return callOrder;
   }
 
+  it.each([undefined, '', 'off'])(
+    'retains legacy Library behavior with policy %s',
+    async (libraryCachePolicy) => {
+      Orchestrator.buildParameters = makeBuildParameters({
+        libraryCachePolicy,
+        localCacheEnabled: true,
+        localCacheLibrary: true,
+      });
+      stubProviderAndHooks();
+      const begin = vi.spyOn(LibraryGenerations, 'begin');
+      await new BuildAutomationWorkflow().run(makeStepState());
+      expect(begin).not.toHaveBeenCalled();
+      expect(LocalCacheService.restoreEngineCache).toHaveBeenCalledOnce();
+      expect(LocalCacheService.saveEngineCache).toHaveBeenCalledOnce();
+    },
+  );
+
   it('uses opt-in generations in place of legacy Library only, preserving LFS caching', async () => {
     Orchestrator.buildParameters = makeBuildParameters({
       libraryCachePolicy: 'policy',

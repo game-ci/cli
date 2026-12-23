@@ -54,14 +54,14 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
     // calls LocalCacheService directly instead of going through that surface
     // (this code path is the standalone `game-ci orchestrate` CLI command).
     const bp = Orchestrator.buildParameters;
-    if (
-      LibraryGenerations.enabled(bp.libraryCachePolicy) &&
-      !BuildAutomationWorkflow.isBareLocalProvider
-    ) {
+    const useGenerations = LibraryGenerations.enabled(bp.libraryCachePolicy);
+    if (useGenerations && !BuildAutomationWorkflow.isBareLocalProvider) {
       throw new Error('libraryCachePolicy needs a local or local-system provider');
     }
     const localCacheState = await BuildAutomationWorkflow.restoreLocalCacheIfEnabled();
-    const library = LibraryGenerations.begin(bp.libraryCachePolicy, bp);
+    const library = useGenerations
+      ? LibraryGenerations.begin(bp.libraryCachePolicy, bp)
+      : undefined;
     // A successful log-stream/post-build process does not imply Unity succeeded.
     // Bind the runsteps exit status to this invocation, never to a retained log.
     const receiptId = library ? randomUUID() : '';
@@ -393,7 +393,10 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
         logText = logText.slice(start + marker.length);
       }
 
-      const exitCodeMatch = [...logText.matchAll(/RUNSTEPS_EXIT_CODE:(-?\d+)/g)].pop();
+      // Preserve the legacy first-match classifier unless this run opted into generations.
+      const exitCodeMatch = receiptId
+        ? [...logText.matchAll(/RUNSTEPS_EXIT_CODE:(-?\d+)/g)].pop()
+        : logText.match(/RUNSTEPS_EXIT_CODE:(-?\d+)/);
       // A failure with no recovered exit code still needs a nonzero
       // placeholder -- categorizeFailure() has an exitCode === 0 branch
       // (SUCCESS) that must never be hit here, since this is only invoked

@@ -448,6 +448,17 @@ export class LibraryGenerations {
         databases: databases(this.library),
         dlls: this.dlls,
       };
+      const store = path.join(root, 'library-v1');
+      fs.mkdirSync(store, { recursive: true });
+      if (!directory(store)) throw new Error('Refusing a linked generation store');
+      const ownership = path.join(store, '.game-ci-generations');
+      if (!fs.existsSync(ownership)) {
+        try {
+          fs.writeFileSync(ownership, '1', { flag: 'wx' });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        }
+      }
       fs.mkdirSync(slot, { recursive: true });
       if (!directory(slot)) throw new Error('Refusing a linked cache slot');
       const json = JSON.stringify(manifest);

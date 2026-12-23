@@ -1426,8 +1426,13 @@ export class LocalCacheService {
             return { name, entryPath, isDir: false, mtimeMs: 0 };
           }
         })
-        // Generation stores own their retention, including on a shared cache root.
-        .filter((e) => e.isDir && e.name !== 'library-v1')
+        // Leave only explicitly provisioned generation stores to their own retention.
+        .filter(
+          (e) =>
+            e.isDir &&
+            (e.name !== 'library-v1' ||
+              !fs.existsSync(path.join(e.entryPath, '.game-ci-generations'))),
+        )
         .sort((a, b) => b.mtimeMs - a.mtimeMs);
 
       let removedCount = 0;

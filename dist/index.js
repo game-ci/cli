@@ -33500,6 +33500,19 @@ class LibraryGenerations {
         databases: databases(this.library),
         dlls: this.dlls
       };
+      const store = path6.join(root, "library-v1");
+      fs4.mkdirSync(store, { recursive: true });
+      if (!directory(store))
+        throw new Error("Refusing a linked generation store");
+      const ownership = path6.join(store, ".game-ci-generations");
+      if (!fs4.existsSync(ownership)) {
+        try {
+          fs4.writeFileSync(ownership, "1", { flag: "wx" });
+        } catch (error) {
+          if (error.code !== "EEXIST")
+            throw error;
+        }
+      }
       fs4.mkdirSync(slot, { recursive: true });
       if (!directory(slot))
         throw new Error("Refusing a linked cache slot");
@@ -232513,7 +232526,7 @@ class LocalCacheService {
         } catch {
           return { name, entryPath, isDir: false, mtimeMs: 0 };
         }
-      }).filter((e) => e.isDir && e.name !== "library-v1").sort((a, b) => b.mtimeMs - a.mtimeMs);
+      }).filter((e) => e.isDir && (e.name !== "library-v1" || !fs11.existsSync(path13.join(e.entryPath, ".game-ci-generations")))).sort((a, b) => b.mtimeMs - a.mtimeMs);
       let removedCount = 0;
       for (const entry of entries) {
         const remaining = entries.length - removedCount;
@@ -232643,11 +232656,12 @@ var init_build_automation_workflow = __esm(() => {
       orchestrator_logger_default.logLine(` `);
       orchestrator_logger_default.logLine("Starting build automation job");
       const bp = orchestrator_default.buildParameters;
-      if (LibraryGenerations.enabled(bp.libraryCachePolicy) && !BuildAutomationWorkflow.isBareLocalProvider) {
+      const useGenerations = LibraryGenerations.enabled(bp.libraryCachePolicy);
+      if (useGenerations && !BuildAutomationWorkflow.isBareLocalProvider) {
         throw new Error("libraryCachePolicy needs a local or local-system provider");
       }
       const localCacheState = await BuildAutomationWorkflow.restoreLocalCacheIfEnabled();
-      const library = LibraryGenerations.begin(bp.libraryCachePolicy, bp);
+      const library = useGenerations ? LibraryGenerations.begin(bp.libraryCachePolicy, bp) : undefined;
       const receiptId = library ? randomUUID5() : "";
       const receipt = path14.join(process.cwd(), "temp", "job-log.txt." + receiptId);
       try {
@@ -232802,7 +232816,7 @@ var init_build_automation_workflow = __esm(() => {
             return;
           logText = logText.slice(start + marker.length);
         }
-        const exitCodeMatch = [...logText.matchAll(/RUNSTEPS_EXIT_CODE:(-?\d+)/g)].pop();
+        const exitCodeMatch = receiptId ? [...logText.matchAll(/RUNSTEPS_EXIT_CODE:(-?\d+)/g)].pop() : logText.match(/RUNSTEPS_EXIT_CODE:(-?\d+)/);
         const exitCode = exitCodeMatch ? Number(exitCodeMatch[1]) : 1;
         return UnityBuildDiagnosticsService.analyzeRun({
           exitCode,
@@ -260279,7 +260293,7 @@ function configureOrchestratorOptions(yargs) {
     default: 0
   });
   yargs.option("libraryCachePolicy", {
-    description: "Unity Library cache: retained keeps the workspace, rotate moves it, off disables generations, or supply JSON",
+    description: "Optional Unity Library generations (default unchanged). retained copies, rotate moves, JSON customizes, off cancels only this policy",
     type: "string"
   });
   yargs.option("localCacheEnabled", {
@@ -260541,8 +260555,10 @@ function mapCliOptionsToBuildParameters(options) {
   bp.containerCpu = options.containerCpu || "1024";
   bp.storageProvider = options.storageProvider || process.env.STORAGE_PROVIDER || "s3";
   bp.rcloneRemote = options.rcloneRemote || process.env.RCLONE_REMOTE || "";
-  bp.libraryCachePolicy = options.libraryCachePolicy || "";
-  bp.profile = options.profile || "";
+  if (options.libraryCachePolicy && options.libraryCachePolicy !== "off") {
+    bp.libraryCachePolicy = options.libraryCachePolicy;
+    bp.profile = options.profile || "";
+  }
   bp.localCacheEnabled = options.localCacheEnabled === true || options.localCacheEnabled === "true";
   bp.localCacheLibrary = options.localCacheLibrary === true || options.localCacheLibrary === "true";
   bp.localCacheLfs = options.localCacheLfs === true || options.localCacheLfs === "true";
@@ -268535,7 +268551,7 @@ import * as nodeFs4 from "node:fs";
 class UnityOptions {
   static configure = async (yargs) => {
     await yargs.option("libraryCachePolicy", {
-      description: "Unity Library cache: retained keeps the workspace, rotate moves it, off disables generations, or supply JSON",
+      description: "Optional Unity Library generations (default unchanged). retained copies, rotate moves, JSON customizes, off cancels only this policy",
       type: "string"
     }).option("targetPlatform", {
       alias: "t",
@@ -269183,7 +269199,7 @@ class UnityBuildCommand extends CommandBase {
     const { hostPlatform, hostOS, engine } = options;
     PlatformValidation.checkCompatibility(options);
     UnityProject.assertAssetsDirectory(options.projectPath || ".");
-    const library = options.libraryCachePolicy ? (await Promise.resolve().then(() => (init_library_generations(), exports_library_generations))).LibraryGenerations.begin(options.libraryCachePolicy, options) : undefined;
+    const library = options.libraryCachePolicy && options.libraryCachePolicy !== "off" ? (await Promise.resolve().then(() => (init_library_generations(), exports_library_generations))).LibraryGenerations.begin(options.libraryCachePolicy, options) : undefined;
     CacheValidation.verify(options);
     if (engine === "unity" && hostOS === "linux" && !options.skipNativePluginCheck) {
       UnityBuildCommand.warnAboutWindowsOnlyEditorPlugins(options);

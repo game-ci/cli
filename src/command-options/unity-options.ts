@@ -11,7 +11,7 @@ export class UnityOptions implements IOptions {
   public static configure = async (yargs: YargsInstance): Promise<void> => {
     await yargs
       .option('libraryCachePolicy', {
-        description: 'Unity Library cache: retained keeps the workspace, rotate moves it, off disables generations, or supply JSON',
+        description: 'Optional Unity Library generations (default unchanged). retained copies, rotate moves, JSON customizes, off cancels only this policy',
         type: 'string',
       })
       .option('targetPlatform', {

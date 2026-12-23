@@ -2,6 +2,25 @@
 
 Use `--libraryCachePolicy` on retained workers that can access a trusted local or mounted directory. Leave it unset to keep existing cache behavior. Use separate workspaces for concurrent jobs and isolate trusted workers from untrusted checkouts.
 
+## Choose a strategy
+
+| Worker or existing setup | Choice | Effect |
+| --- | --- | --- |
+| Existing community workflows, including local tar, move or copy | Leave the policy unset | Keep current restore, save and retention settings |
+| Disposable hosted workers | Leave the policy unset | Keep using your provider or CI cache |
+| Trusted persistent machine with spare disk | `retained` | Copy the Library and keep the working directory |
+| Dedicated worker after the final job using that Library | `rotate` | Move the Library into a generation on the same filesystem |
+| Shared, explicitly trusted infrastructure | JSON | Specify a store, scope and any permitted donors |
+| One job that inherits a policy but needs its previous behavior | `off` | Bypass generations and use any configured legacy cache |
+
+No runner label, provider, cached folder or existing cache option activates
+generations. CLI flags or `GAME_CI_LIBRARY_CACHE_POLICY`, the action's
+`libraryCachePolicy` input and the local plugin parameter are explicit opt-ins.
+A generation policy replaces only the orchestrator's local Library transfer.
+It does not cancel cache steps outside the orchestrator. Use separate roots
+when combining strategies across jobs. Only stores marked by generation
+publication are exempt from legacy cleanup.
+
 ## Start with one flag
 
 ```sh

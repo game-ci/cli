@@ -22,7 +22,7 @@ export class UnityBuildCommand extends CommandBase implements CommandInterface {
 
     PlatformValidation.checkCompatibility(options);
     UnityProject.assertAssetsDirectory(options.projectPath || '.');
-    const library = options.libraryCachePolicy
+    const library = options.libraryCachePolicy && options.libraryCachePolicy !== 'off'
       ? (await import('@game-ci/orchestrator/library-cache')).LibraryGenerations.begin(options.libraryCachePolicy, options)
       : undefined;
     CacheValidation.verify(options);

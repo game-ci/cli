@@ -99,6 +99,16 @@ function stubProviderToSucceed(): void {
   vi.spyOn(ContainerHookService, 'RunPostBuildSteps').mockResolvedValue('');
 }
 
+it('preserves the legacy first exit marker for caches without a policy', () => {
+  Orchestrator.buildParameters = makeBuildParameters();
+  try {
+    writeJobLog('RUNSTEPS_EXIT_CODE:1\nRUNSTEPS_EXIT_CODE:0\n');
+    expect(BuildAutomationWorkflow['analyzeRunForCacheFloor']()?.failureCategory).toBe('GENERIC');
+  } finally {
+    fs.rmSync(LOG_FILE, { force: true });
+  }
+});
+
 it('requires this generation run marker before banking failed import evidence', () => {
   Orchestrator.buildParameters = makeBuildParameters();
   const analyze = () => BuildAutomationWorkflow['analyzeRunForCacheFloor']('current');

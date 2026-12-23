@@ -475,7 +475,8 @@ export function createPlugin(): OrchestratorPlugin {
       // The finally hook can run even if setup fails before a cache session exists.
       library = undefined;
       localCacheState = undefined;
-      generationPolicy = getInput('libraryCachePolicy') || coreParams.libraryCachePolicy;
+      // Do not infer a policy from ambient, unprefixed runner environment variables.
+      generationPolicy = core.getInput('libraryCachePolicy') || coreParams.libraryCachePolicy;
       if (!LibraryGenerations.enabled(generationPolicy)) generationPolicy = undefined;
 
       // ── Git integrity checks ───────────────────────────────────
@@ -712,10 +713,11 @@ export function createPlugin(): OrchestratorPlugin {
         await this.applySyncStrategy(ws);
       }
 
-      library = LibraryGenerations.begin(generationPolicy, {
-        ...coreParams,
-        projectPath: path.resolve(ws, coreParams.projectPath || '.'),
-      });
+      if (generationPolicy)
+        library = LibraryGenerations.begin(generationPolicy, {
+          ...coreParams,
+          projectPath: path.resolve(ws, coreParams.projectPath || '.'),
+        });
 
       // ── Live Unity log streaming ───────────────────────────────
       if (config.streamUnityLogs) {

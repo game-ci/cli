@@ -9,6 +9,12 @@ const parserFor = (argv: string[]) =>
     });
 
 describe('UnityOptions', () => {
+  it('keeps generation policy unset for ordinary Unity commands', async () => {
+    const parser = parserFor([]);
+    await UnityOptions.configure(parser);
+    expect((await parser.parseAsync()).libraryCachePolicy).toBeUndefined();
+  });
+
   it('allows a job to override an inherited Library preset', async () => {
     const before = process.env.GAME_CI_LIBRARY_CACHE_POLICY;
     process.env.GAME_CI_LIBRARY_CACHE_POLICY = 'retained';

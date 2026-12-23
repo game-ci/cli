@@ -132,8 +132,10 @@ export function mapCliOptionsToBuildParameters(options: Record<string, any>): Bu
   bp.rcloneRemote = options.rcloneRemote || process.env.RCLONE_REMOTE || '';
 
   // ── caching / workspace ───────────────────────────────────────────
-  bp.libraryCachePolicy = options.libraryCachePolicy || '';
-  bp.profile = options.profile || '';
+  if (options.libraryCachePolicy && options.libraryCachePolicy !== 'off') {
+    bp.libraryCachePolicy = options.libraryCachePolicy;
+    bp.profile = options.profile || '';
+  }
   bp.localCacheEnabled = options.localCacheEnabled === true || options.localCacheEnabled === 'true';
   bp.localCacheLibrary = options.localCacheLibrary === true || options.localCacheLibrary === 'true';
   bp.localCacheLfs = options.localCacheLfs === true || options.localCacheLfs === 'true';
