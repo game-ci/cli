@@ -3,7 +3,16 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
 type Input = { hash: string; size: number; ext: string };
-type Snapshot = { schema: 1; graph: string; responses: string[][]; files: Input[] };
+type Snapshot = {
+  schema: 2;
+  graph: string;
+  responses: string[][];
+  files: Input[];
+  // Source path -> archived object, or null for current checkout sources.
+  tree: Record<string, string | null>;
+};
+const treeRoot = '__GAME_CI_PROJECT__';
+const configName = /\.(editorconfig|globalconfig)$/i;
 const placeholder = '__GAME_CI_SNAPSHOT__';
 
 function digest(file: string) {
@@ -30,14 +39,22 @@ function graph(root: string) {
     'Packages/manifest.json',
     'Packages/packages-lock.json',
   ];
+  for (const item of fs.readdirSync(root, { withFileTypes: true })) {
+    if (item.isFile() && configName.test(item.name)) files.push(item.name);
+    if (item.isSymbolicLink() && configName.test(item.name))
+      throw new Error('Unsupported linked compiler input: ' + item.name);
+  }
   function walk(dir: string) {
     if (!fs.existsSync(path.join(root, dir))) return;
     for (const item of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
-      if (item.name.startsWith('.')) continue;
+      if (item.name.startsWith('.') && !configName.test(item.name)) continue;
       const file = dir + '/' + item.name;
       if (item.isSymbolicLink()) throw new Error('Unsupported linked compiler input: ' + file);
       if (item.isDirectory()) walk(file);
-      else if (/\.(cs|asmdef|asmref|rsp|dll|dll\.meta|asmdef\.meta|asmref\.meta)$/i.test(file))
+      else if (
+        configName.test(item.name) ||
+        /\.(cs|asmdef|asmref|rsp|dll|dll\.meta|asmdef\.meta|asmref\.meta)$/i.test(file)
+      )
         files.push(file);
     }
   }
@@ -77,7 +94,13 @@ export function captureUnityCompilerSnapshot(
   const root = path.resolve(projectPath);
   const store = storePath(root, directory);
   if (!responses?.length) throw new Error('Snapshot capture needs --compileResponse');
-  const snapshot: Snapshot = { schema: 1, graph: graph(root), responses: [], files: [] };
+  const snapshot: Snapshot = {
+    schema: 2,
+    tree: Object.create(null),
+    graph: graph(root),
+    responses: [],
+    files: [],
+  };
   const id = randomUUID();
   const stage = path.join(store, '.stage-' + id);
   const index = path.join(store, '.current-' + id);
@@ -97,7 +120,8 @@ export function captureUnityCompilerSnapshot(
       if (
         !/^(?:[^"\s]|"[^"]*")+$/.test(line) ||
         line.replaceAll('"', '').startsWith('@') ||
-        line.includes(placeholder)
+        line.includes(placeholder) ||
+        line.includes(treeRoot)
       ) {
         throw new Error('Unsafe response line in ' + file);
       }
@@ -118,11 +142,14 @@ export function captureUnityCompilerSnapshot(
     }
     return lines;
   });
-  function stageFile(file: string) {
+  function stageFile(file: string, config = false) {
     const source = path.resolve(root, file);
     if (copied.has(source)) return copied.get(source)!;
     const stat = fs.lstatSync(source);
-    const ext = path.extname(source);
+    const ext =
+      config && /^\.(editorconfig|globalconfig)$/i.test(path.basename(source))
+        ? path.basename(source)
+        : path.extname(source);
     if (!stat.isFile() || !/^\.[a-z0-9_-]+$/i.test(ext))
       throw new Error('Invalid compiler input: ' + source);
     totalBytes += stat.size;
@@ -140,10 +167,22 @@ export function captureUnityCompilerSnapshot(
     copied.set(source, result);
     return result;
   }
+  function stageScoped(file: string, scoped: boolean, config = false) {
+    const source = path.resolve(root, file);
+    const rel = path.relative(root, source).replaceAll('\\', '/');
+    if (rel.startsWith('../') || path.isAbsolute(rel) || !fs.lstatSync(source).isFile())
+      throw new Error('Expected a project-relative compiler input: ' + source);
+    const generated = rel.startsWith('Library/');
+    const archived = config || generated ? stageFile(source, config) : null;
+    if (!scoped) return archived || rel;
+    snapshot.tree[rel] = archived;
+    return treeRoot + '/' + rel;
+  }
   fs.mkdirSync(stage, { recursive: true });
   try {
     const ready = new Set<string>();
     for (const lines of sources) {
+      const scoped = lines.some((line) => /^[-/]analyzerconfig:/i.test(line.replaceAll('"', '')));
       let hasSource = false;
       let hasOut = false;
       const produced: string[] = [];
@@ -161,20 +200,16 @@ export function captureUnityCompilerSnapshot(
             arg,
           );
         if (reference) {
+          if (reference[1].toLowerCase() === 'analyzerconfig:')
+            return '-analyzerconfig:"' + stageScoped(reference[2], scoped, true) + '"';
           const file = key(root, reference[2]);
           if (outputs.has(file) && !ready.has(file))
             throw new Error('Supply responses dependency-first');
           return '-' + reference[1] + '"' + (outputs.get(file) || stageFile(reference[2])) + '"';
         }
         if (/\.cs$/i.test(arg) && !/^[-/]\w+:/.test(arg)) {
-          const src = path.resolve(root, arg);
-          const rel = path.relative(root, src).replaceAll('\\', '/');
-          if (!fs.lstatSync(src).isFile()) throw new Error('Invalid compiler source: ' + src);
           hasSource = true;
-          if (rel.startsWith('Library/')) return '"' + stageFile(src) + '"';
-          if (rel.startsWith('../') || path.isAbsolute(rel))
-            throw new Error('Source outside project: ' + src);
-          return '"' + rel + '"';
+          return '"' + stageScoped(arg, scoped) + '"';
         }
         if (
           /^[-/](lib|link|resource|linkresource|embed|recurse|keyfile|appconfig|win32res|win32icon|win32manifest|addmodule):/i.test(
@@ -214,7 +249,7 @@ export function materializeCompilerSnapshot(root: string, directory: string, scr
   const manifest = path.join(folder, 'snapshot.json');
   if (digest(manifest) !== pointer[2]) throw new Error('Damaged compiler manifest');
   const snapshot: Snapshot = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-  if (snapshot.schema !== 1 || !snapshot.responses.length || snapshot.graph !== graph(root)) {
+  if (snapshot.schema !== 2 || !snapshot.responses.length || snapshot.graph !== graph(root)) {
     throw new Error(
       'Compiler graph changed or snapshot invalid. Capture from a fresh Unity build.',
     );
@@ -227,11 +262,32 @@ export function materializeCompilerSnapshot(root: string, directory: string, scr
     if (!stat.isFile() || stat.size !== size || digest(file) !== hash)
       throw new Error('Damaged compiler input: ' + file);
   }
+  // Roslyn resolves analyzer config sections relative to the config's directory.
+  // Recreate that layout only for scoped snapshots, including generated sources.
+  const tree = path.join(scratch, 'project');
+  for (const [rel, archived] of Object.entries(snapshot.tree)) {
+    const dest = path.resolve(tree, rel);
+    if (!dest.startsWith(tree + path.sep)) throw new Error('Invalid compiler tree path');
+    const original = path.join(root, rel);
+    const source = archived ? archived.replace(placeholder, () => folder) : original;
+    if (
+      archived &&
+      !rel.startsWith('Library/') &&
+      (!fs.lstatSync(original, { throwIfNoEntry: false })?.isFile() ||
+        digest(original) !== path.basename(source).slice(0, 64))
+    )
+      throw new Error('Analyzer config changed: ' + rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(source, dest, fs.constants.COPYFILE_FICLONE);
+  }
   return snapshot.responses.map((args, i) => {
     const response = path.join(scratch, 'snapshot-' + i + '.rsp');
     fs.writeFileSync(
       response,
-      args.join('\n').replaceAll(placeholder, () => folder),
+      args
+        .join('\n')
+        .replaceAll(placeholder, () => folder)
+        .replaceAll(treeRoot, () => tree),
     );
     return response;
   });

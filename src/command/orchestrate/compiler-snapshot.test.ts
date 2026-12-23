@@ -48,6 +48,40 @@ describe("compiler snapshot lifecycle", () => {
     writeFileSync(path.join(folder, "snapshot.json"), "{}");
     await expect(check()).rejects.toThrow(/Damaged compiler manifest/);
   });
+  it("accepts analyzer dotfiles and rejects changes to config contents or membership", async () => {
+    const rsp = path.join(root, "input.rsp");
+    const config = path.join(root, "Assets", ".editorconfig");
+    writeFileSync(config, "[*.cs]\n");
+    writeFileSync(path.join(root, ".globalconfig"), "is_global = true\n");
+    writeFileSync(
+      rsp,
+      readFileSync(rsp, "utf8") + '-analyzerconfig:"Assets/.editorconfig"\n/analyzerconfig:.globalconfig\n',
+    );
+    capture();
+    writeFileSync(config, "root = true\n");
+    await expect(check()).rejects.toThrow(/graph changed/);
+    writeFileSync(config, "[*.cs]\n");
+    rmSync(path.join(root, ".globalconfig"));
+    await expect(check()).rejects.toThrow(/graph changed/);
+  });
+
+  it.skipIf(!compiler || !reference)("applies scoped analyzer rules to current sources after replay", async () => {
+    const rsp = path.join(root, "input.rsp");
+    writeFileSync(
+      path.join(root, "Assets", "rules.editorconfig"),
+      "[*.cs]\ndotnet_diagnostic.CS0168.severity = error\n",
+    );
+    writeFileSync(
+      rsp,
+      readFileSync(rsp, "utf8") + '-analyzerconfig:Assets/rules.editorconfig\n-r:"' + reference + '"\n',
+    );
+    capture();
+    rmSync(path.join(root, "Library"), { recursive: true });
+    expect(await check()).toBe(true);
+    writeFileSync(path.join(root, "Assets", "Game.cs"), "public class Game { public void M() { int unused; } }");
+    expect(await check()).toBe(false);
+  });
+
   it.skipIf(!compiler || !reference)(
     "uses archived generated inputs and references but compiles current project source",
     async () => {

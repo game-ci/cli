@@ -95,7 +95,7 @@ export async function checkUnityAssemblies(check: CompilerCheck): Promise<boolea
     const ready = new Set<string>();
     for (const [index, { file, lines, outputs }] of assemblies.entries()) {
       const args = lines.map((line) => {
-        const reference = /^[-/](?:r|reference):([^=]*=)?(.+)$/i.exec(line);
+        const reference = /^[-/](?:r|reference):([^=]*=)?(.+)$/i.exec(line.replaceAll('"', ''));
         if (!reference) return line;
         const key = resolveKey(root, reference[2]);
         const local = producers.get(key);
