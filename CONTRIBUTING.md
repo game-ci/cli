@@ -30,7 +30,8 @@ Steps to be performed to submit a pull request:
 #### Pull Request Prerequisites
 
 You have [Bun](https://bun.sh/) at the version in `package.json`'s `packageManager`, [Node](https://nodejs.org/),
-[PowerShell 7](https://aka.ms/install-powershell) (`pwsh`), the [.NET SDK](https://dotnet.microsoft.com/download) and
+[PowerShell 7](https://aka.ms/install-powershell) (`pwsh`), the [.NET SDK](https://dotnet.microsoft.com/download),
+[jq](https://jqlang.org/) and
 the [GitHub CLI](https://cli.github.com/) (`gh`, signed in or with `GH_TOKEN` set) installed: the Tests job runs scripts
 with each of them.
 
@@ -76,3 +77,7 @@ someone notices and fixes it (this took ~6 hours once, breaking every consumer o
 The script creates the release as a draft (never resolved by `/releases/latest`), builds and attaches binaries to it
 while still a draft, verifies every expected asset actually landed, and only then publishes - so `latest` never resolves
 to an incomplete release.
+
+If it stops halfway, run it again with the same tag from the same commit: it continues with the draft, and builds again
+only when the last build failed or left an asset missing. Publishing keeps the assets it checked, and updates the
+Homebrew tap and the Scoop bucket from their `checksums.txt`.
