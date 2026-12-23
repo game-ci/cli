@@ -236,6 +236,27 @@ export class LibraryGenerations {
     return result;
   }
 
+  // Serialize consuming reads and pruning. A busy (or crash-abandoned) lock
+  // degrades to copies and deferred pruning, never a cold cache or unsafe steal.
+  private withSlotLock(slot: string, action: () => void) {
+    const lock = path.join(slot, '.rotation-lock');
+    try {
+      fs.mkdirSync(lock);
+    } catch (error) {
+      warn('Skipping rotation and pruning, cannot acquire ' + lock + ': ' + error);
+      return;
+    }
+    try {
+      action();
+    } finally {
+      try {
+        fs.rmdirSync(lock);
+      } catch (error) {
+        warn(error);
+      }
+    }
+  }
+
   private restore(): string {
     const { root, scope, seeds = [], fallbackScopes = [] } = this.policy;
     const receipt = path.join(this.library, marker);
@@ -280,30 +301,28 @@ export class LibraryGenerations {
       !fs.existsSync(this.library)
     ) {
       const head = candidates[0];
-      const complete = candidates
-        .filter(
-          (e) =>
-            e.manifest.quality === 'complete' &&
-            path.dirname(e.directory) === this.slot(root, scope),
-        )
-        .sort(
-          (a, b) =>
-            b.manifest.saved - a.manifest.saved || b.manifest.id.localeCompare(a.manifest.id),
-        );
-      if (head?.rank === 7 && complete.length >= 2 && complete[0] === head) {
-        let moved = false;
-        try {
-          fs.renameSync(head.directory, this.library);
-          moved = true;
-        } catch (error) {
-          // Another reader won the race, or this workspace is on another volume.
-          warn(error);
-        }
-        if (moved) {
-          fs.unlinkSync(receipt);
-          fs.writeFileSync(owner, '1');
-          return 'rotate';
-        }
+      let moved = false;
+      if (head?.rank === 7 && path.dirname(head.directory) === this.slot(root, scope)) {
+        this.withSlotLock(this.slot(root, scope), () => {
+          const complete = this.list(root, scope)
+            .filter((entry) => entry.manifest.quality === 'complete')
+            .sort(
+              (a, b) =>
+                b.manifest.saved - a.manifest.saved || b.manifest.id.localeCompare(a.manifest.id),
+            );
+          if (complete.length < 2 || complete[0].directory !== head.directory) return;
+          try {
+            fs.renameSync(head.directory, this.library);
+            moved = true;
+          } catch (error) {
+            warn(error);
+          }
+        });
+      }
+      if (moved) {
+        fs.unlinkSync(receipt);
+        fs.writeFileSync(owner, '1');
+        return 'rotate';
       }
     }
     for (const candidate of candidates) {
@@ -395,18 +414,32 @@ export class LibraryGenerations {
       }
       report('published=' + id + ' quality=' + quality + ' elapsedMs=' + (Date.now() - start));
       // Never evict a successful generation for a floor or an older job finishing late.
-      const entries = this.list(root, scope).sort(
-        (a, b) => b.manifest.saved - a.manifest.saved || b.manifest.id.localeCompare(a.manifest.id),
-      );
-      for (const type of ['complete', 'floor']) {
-        for (const old of entries
-          .filter((e) => e.manifest.quality === type)
-          .slice(type === 'floor' ? 1 : retain)) {
-          try {
-            fs.rmSync(old.directory, { recursive: true });
-          } catch (error) {
-            warn(error);
+      const trash: string[] = [];
+      this.withSlotLock(slot, () => {
+        const entries = this.list(root, scope).sort(
+          (a, b) =>
+            b.manifest.saved - a.manifest.saved || b.manifest.id.localeCompare(a.manifest.id),
+        );
+        for (const type of ['complete', 'floor']) {
+          for (const old of entries
+            .filter((e) => e.manifest.quality === type)
+            .slice(type === 'floor' ? 1 : retain)) {
+            const retired = path.join(slot, '.retired-' + old.manifest.id);
+            try {
+              fs.renameSync(old.directory, retired);
+              trash.push(retired);
+            } catch (error) {
+              warn(error);
+            }
           }
+        }
+      });
+      // Deleting large trees stays outside the critical section.
+      for (const retired of trash) {
+        try {
+          fs.rmSync(retired, { recursive: true });
+        } catch (error) {
+          warn(error);
         }
       }
     } catch (error) {

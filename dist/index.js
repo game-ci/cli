@@ -33263,6 +33263,24 @@ class LibraryGenerations {
     }
     return result;
   }
+  withSlotLock(slot, action) {
+    const lock = path5.join(slot, ".rotation-lock");
+    try {
+      fs3.mkdirSync(lock);
+    } catch (error) {
+      warn("Skipping rotation and pruning, cannot acquire " + lock + ": " + error);
+      return;
+    }
+    try {
+      action();
+    } finally {
+      try {
+        fs3.rmdirSync(lock);
+      } catch (error) {
+        warn(error);
+      }
+    }
+  }
   restore() {
     const { root, scope, seeds = [], fallbackScopes = [] } = this.policy;
     const receipt = path5.join(this.library, marker);
@@ -33290,20 +33308,24 @@ class LibraryGenerations {
     const candidates = [...new Set([scope, ...fallbackScopes])].flatMap((key) => [...new Set([root, ...seeds])].flatMap((store) => this.list(store, key)).sort((a, b) => b.rank - a.rank || b.manifest.saved - a.manifest.saved));
     if (this.policy.transfer === "rotate" && !this.policy.readOnly && !fs3.existsSync(this.library)) {
       const head = candidates[0];
-      const complete = candidates.filter((e) => e.manifest.quality === "complete" && path5.dirname(e.directory) === this.slot(root, scope)).sort((a, b) => b.manifest.saved - a.manifest.saved || b.manifest.id.localeCompare(a.manifest.id));
-      if (head?.rank === 7 && complete.length >= 2 && complete[0] === head) {
-        let moved = false;
-        try {
-          fs3.renameSync(head.directory, this.library);
-          moved = true;
-        } catch (error) {
-          warn(error);
-        }
-        if (moved) {
-          fs3.unlinkSync(receipt);
-          fs3.writeFileSync(owner, "1");
-          return "rotate";
-        }
+      let moved = false;
+      if (head?.rank === 7 && path5.dirname(head.directory) === this.slot(root, scope)) {
+        this.withSlotLock(this.slot(root, scope), () => {
+          const complete = this.list(root, scope).filter((entry) => entry.manifest.quality === "complete").sort((a, b) => b.manifest.saved - a.manifest.saved || b.manifest.id.localeCompare(a.manifest.id));
+          if (complete.length < 2 || complete[0].directory !== head.directory)
+            return;
+          try {
+            fs3.renameSync(head.directory, this.library);
+            moved = true;
+          } catch (error) {
+            warn(error);
+          }
+        });
+      }
+      if (moved) {
+        fs3.unlinkSync(receipt);
+        fs3.writeFileSync(owner, "1");
+        return "rotate";
       }
     }
     for (const candidate of candidates) {
@@ -33384,14 +33406,26 @@ class LibraryGenerations {
         fs3.writeFileSync(path5.join(this.library, marker), json);
       }
       report("published=" + id + " quality=" + quality + " elapsedMs=" + (Date.now() - start));
-      const entries = this.list(root, scope).sort((a, b) => b.manifest.saved - a.manifest.saved || b.manifest.id.localeCompare(a.manifest.id));
-      for (const type of ["complete", "floor"]) {
-        for (const old of entries.filter((e) => e.manifest.quality === type).slice(type === "floor" ? 1 : retain)) {
-          try {
-            fs3.rmSync(old.directory, { recursive: true });
-          } catch (error) {
-            warn(error);
+      const trash = [];
+      this.withSlotLock(slot, () => {
+        const entries = this.list(root, scope).sort((a, b) => b.manifest.saved - a.manifest.saved || b.manifest.id.localeCompare(a.manifest.id));
+        for (const type of ["complete", "floor"]) {
+          for (const old of entries.filter((e) => e.manifest.quality === type).slice(type === "floor" ? 1 : retain)) {
+            const retired = path5.join(slot, ".retired-" + old.manifest.id);
+            try {
+              fs3.renameSync(old.directory, retired);
+              trash.push(retired);
+            } catch (error) {
+              warn(error);
+            }
           }
+        }
+      });
+      for (const retired of trash) {
+        try {
+          fs3.rmSync(retired, { recursive: true });
+        } catch (error) {
+          warn(error);
         }
       }
     } catch (error) {
@@ -232469,6 +232503,7 @@ var init_local_cache_service = __esm(() => {
 
 // plugins/orchestrator/src/model/orchestrator/workflows/build-automation-workflow.ts
 import path13 from "node:path";
+import { randomUUID as randomUUID5 } from "node:crypto";
 import fs11 from "node:fs";
 var BuildAutomationWorkflow;
 var init_build_automation_workflow = __esm(() => {
@@ -232501,9 +232536,17 @@ var init_build_automation_workflow = __esm(() => {
       }
       const localCacheState = await BuildAutomationWorkflow.restoreLocalCacheIfEnabled();
       const library = LibraryGenerations.begin(bp.libraryCachePolicy, bp);
+      const receiptId = library ? randomUUID5() : "";
+      const receipt = path13.join(process.cwd(), "temp", "job-log.txt." + receiptId);
       try {
-        output += await orchestrator_default.Provider.runTaskInWorkflow(orchestrator_default.buildParameters.buildGuid, baseImage.toString(), BuildAutomationWorkflow.BuildWorkflow, `/${OrchestratorFolders.buildVolumeFolder}`, `/${OrchestratorFolders.buildVolumeFolder}/`, orchestratorStepState.environment, orchestratorStepState.secrets);
+        output += await orchestrator_default.Provider.runTaskInWorkflow(orchestrator_default.buildParameters.buildGuid, baseImage.toString(), (library ? "export GAME_CI_RECEIPT=" + receiptId + `
+` : "") + BuildAutomationWorkflow.BuildWorkflow, `/${OrchestratorFolders.buildVolumeFolder}`, `/${OrchestratorFolders.buildVolumeFolder}/`, orchestratorStepState.environment, orchestratorStepState.secrets);
         orchestrator_logger_default.logWithTime("Build time");
+        if (library) {
+          const code = fs11.existsSync(receipt) ? fs11.readFileSync(receipt, "utf8").trim() : "missing";
+          if (code !== "0")
+            throw new Error("Unity runsteps exit status: " + code);
+        }
         library?.publish();
         await BuildAutomationWorkflow.saveLocalCacheIfEnabled(localCacheState);
       } catch (error) {
@@ -232515,6 +232558,14 @@ var init_build_automation_workflow = __esm(() => {
         }
         await BuildAutomationWorkflow.saveLocalCacheOnFailureIfEnabled(localCacheState);
         throw error;
+      } finally {
+        if (library) {
+          try {
+            fs11.rmSync(receipt, { force: true });
+          } catch {
+            orchestrator_logger_default.logWarning("Unable to remove Unity exit receipt");
+          }
+        }
       }
       output += await ContainerHookService.RunPostBuildSteps(orchestratorStepState);
       orchestrator_logger_default.logWithTime("Configurable post build step(s) time");
@@ -232632,7 +232683,7 @@ var init_build_automation_workflow = __esm(() => {
         const projectPath = path13.isAbsolute(bp.projectPath || "") ? bp.projectPath : path13.join(process.cwd(), bp.projectPath || ".");
         const logFilePath = path13.join(process.cwd(), "temp", "job-log.txt");
         const logText = BuildAutomationWorkflow.readEditorLogForCacheFloor(logFilePath);
-        const exitCodeMatch = logText.match(/RUNSTEPS_EXIT_CODE:(-?\d+)/);
+        const exitCodeMatch = [...logText.matchAll(/RUNSTEPS_EXIT_CODE:(-?\d+)/g)].pop();
         const exitCode = exitCodeMatch ? Number(exitCodeMatch[1]) : 1;
         return UnityBuildDiagnosticsService.analyzeRun({
           exitCode,
@@ -232880,7 +232931,7 @@ exit 0
     mkdir -p "$ACTIVATE_LICENSE_PATH"
     mkdir -p "$GITHUB_WORKSPACE/$BUILD_PATH"
     # Pipe runsteps.sh output through log stream to capture Unity build/activation output
-    { bash "$STEPS_DIR/runsteps.sh"; echo "RUNSTEPS_EXIT_CODE:$?" >> "$LOG_FILE"; } | ${hostCli} remote-cli-log-stream --logFile "$LOG_FILE"
+    ${bp.libraryCachePolicy ? '{ rc=0; bash "$STEPS_DIR/runsteps.sh" || rc=$?; echo "RUNSTEPS_EXIT_CODE:$rc" >> "$LOG_FILE"; echo "$rc" > "$LOG_FILE.$GAME_CI_RECEIPT"; }' : '{ bash "$STEPS_DIR/runsteps.sh"; echo "RUNSTEPS_EXIT_CODE:$?" >> "$LOG_FILE"; }'} | ${hostCli} remote-cli-log-stream --logFile "$LOG_FILE"
     ${hostCli} remote-cli-post-build`;
       }
       return `
@@ -261994,24 +262045,124 @@ var init_remote_cli_commands = __esm(() => {
   };
 });
 
-// plugins/orchestrator/src/cli-plugin/compiler-snapshot.ts
+// plugins/orchestrator/src/cli-plugin/seed-submodules.ts
 import fs28 from "node:fs";
 import path29 from "node:path";
-import { createHash as createHash5, randomUUID as randomUUID5 } from "node:crypto";
+import { execFileSync as execFileSync3 } from "node:child_process";
+function git2(cwd, ...args) {
+  const env = { ...process.env };
+  for (const key of Object.keys(env))
+    if (key.startsWith("GIT_"))
+      delete env[key];
+  return execFileSync3("git", ["--no-replace-objects", "--literal-pathspecs", ...args], {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 128 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...env, GIT_ALLOW_PROTOCOL: "file", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" }
+  });
+}
+function inside(root, directory) {
+  const rel = path29.relative(root, directory);
+  return rel && !path29.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path29.sep);
+}
+function safePath(root, directory) {
+  if (!inside(root, directory))
+    return false;
+  let cursor = root;
+  for (const segment of path29.relative(root, directory).split(path29.sep)) {
+    cursor = path29.join(cursor, segment);
+    if (fs28.lstatSync(cursor, { throwIfNoEntry: false })?.isSymbolicLink())
+      return false;
+  }
+  return true;
+}
+function checkout(folder) {
+  const root = fs28.realpathSync(folder);
+  if (!fs28.lstatSync(path29.join(root, ".git")).isDirectory() || fs28.realpathSync(git2(root, "rev-parse", "--show-toplevel").trimEnd()) !== root) {
+    throw new Error("Expected an independent Git checkout for submodule seeding");
+  }
+  return root;
+}
+function moduleAt(root, relative) {
+  const module = path29.resolve(root, relative);
+  if (!safePath(root, module) || !safePath(root, path29.join(module, ".git")) || !fs28.existsSync(path29.join(module, ".git")))
+    return;
+  const [top, admin, common] = git2(module, "rev-parse", "--path-format=absolute", "--show-toplevel", "--absolute-git-dir", "--git-common-dir").trimEnd().split(/\r?\n/);
+  if (fs28.realpathSync(top) !== module || path29.resolve(admin) !== path29.resolve(common))
+    return;
+  const dir = path29.resolve(admin);
+  if (dir !== path29.join(module, ".git") && !inside(path29.join(root, ".git", "modules"), dir))
+    return;
+  if (![
+    "objects",
+    "objects/pack",
+    "refs/game-ci",
+    "refs/game-ci/parent-pin",
+    "logs/refs/game-ci/parent-pin"
+  ].every((part) => safePath(root, path29.join(dir, part))))
+    return;
+  return module;
+}
+function seedSubmodulePins(child, parent) {
+  if (!path29.isAbsolute(parent))
+    throw new Error("Provide an absolute trusted parent path");
+  const target = checkout(child);
+  const source = checkout(parent);
+  if (source === target || inside(source, target) || inside(target, source)) {
+    throw new Error("Use separate, non-nested trusted Git checkouts");
+  }
+  const counts = { seeded: 0, present: 0, skipped: 0 };
+  for (const entry of git2(target, "ls-files", "--stage", "-z").split("\x00")) {
+    const match = /^160000 ([0-9a-f]{40}|[0-9a-f]{64}) 0\t(.+)$/s.exec(entry);
+    if (!match)
+      continue;
+    const [, oid, relative] = match;
+    try {
+      const to = moduleAt(target, relative);
+      if (!to) {
+        counts.skipped++;
+        continue;
+      }
+      try {
+        git2(to, "cat-file", "-e", oid + "^{commit}");
+        counts.present++;
+        continue;
+      } catch {}
+      const from = moduleAt(source, relative);
+      if (!from || git2(from, "rev-parse", "--verify", "HEAD").trim() !== oid) {
+        counts.skipped++;
+        continue;
+      }
+      git2(to, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", "--no-write-commit-graph", "--", from, "+" + oid + ":refs/game-ci/parent-pin");
+      git2(to, "cat-file", "-e", oid + "^{commit}");
+      counts.seeded++;
+    } catch {
+      counts.skipped++;
+    }
+  }
+  return counts;
+}
+var init_seed_submodules = () => {};
+
+// plugins/orchestrator/src/cli-plugin/compiler-snapshot.ts
+import fs29 from "node:fs";
+import path30 from "node:path";
+import { createHash as createHash5, randomUUID as randomUUID6 } from "node:crypto";
 function digest2(file) {
   const hash = createHash5("sha256");
   const chunk = Buffer.allocUnsafe(256 * 1024);
-  const fd = fs28.openSync(file, "r");
+  const fd = fs29.openSync(file, "r");
   try {
     for (;; ) {
-      const length = fs28.readSync(fd, chunk, 0, chunk.length, null);
+      const length = fs29.readSync(fd, chunk, 0, chunk.length, null);
       if (!length)
         break;
       hash.update(chunk.subarray(0, length));
     }
     return hash.digest("hex");
   } finally {
-    fs28.closeSync(fd);
+    fs29.closeSync(fd);
   }
 }
 function graph(root) {
@@ -262020,18 +262171,24 @@ function graph(root) {
     "Packages/manifest.json",
     "Packages/packages-lock.json"
   ];
+  for (const item of fs29.readdirSync(root, { withFileTypes: true })) {
+    if (item.isFile() && configName.test(item.name))
+      files.push(item.name);
+    if (item.isSymbolicLink() && configName.test(item.name))
+      throw new Error("Unsupported linked compiler input: " + item.name);
+  }
   function walk(dir) {
-    if (!fs28.existsSync(path29.join(root, dir)))
+    if (!fs29.existsSync(path30.join(root, dir)))
       return;
-    for (const item of fs28.readdirSync(path29.join(root, dir), { withFileTypes: true })) {
-      if (item.name.startsWith("."))
+    for (const item of fs29.readdirSync(path30.join(root, dir), { withFileTypes: true })) {
+      if (item.name.startsWith(".") && !configName.test(item.name))
         continue;
       const file = dir + "/" + item.name;
       if (item.isSymbolicLink())
         throw new Error("Unsupported linked compiler input: " + file);
       if (item.isDirectory())
         walk(file);
-      else if (/\.(cs|asmdef|asmref|rsp|dll|dll\.meta|asmdef\.meta|asmref\.meta)$/i.test(file))
+      else if (configName.test(item.name) || /\.(cs|asmdef|asmref|rsp|dll|dll\.meta|asmdef\.meta|asmref\.meta)$/i.test(file))
         files.push(file);
     }
   }
@@ -262039,52 +262196,58 @@ function graph(root) {
   walk("Packages");
   const hash = createHash5("sha256");
   for (const name of files.sort()) {
-    const file = path29.join(root, name);
+    const file = path30.join(root, name);
     hash.update(name + "\x00");
     if (!name.endsWith(".cs"))
-      hash.update(fs28.existsSync(file) ? digest2(file) : "-");
+      hash.update(fs29.existsSync(file) ? digest2(file) : "-");
   }
   return hash.digest("hex");
 }
 function storePath(root, store) {
-  const relative = path29.relative(root, store);
-  if (!path29.isAbsolute(store) || !path29.isAbsolute(relative) && !relative.startsWith(".." + path29.sep)) {
+  const relative = path30.relative(root, store);
+  if (!path30.isAbsolute(store) || !path30.isAbsolute(relative) && !relative.startsWith(".." + path30.sep)) {
     throw new Error("Use an absolute trusted compiler snapshot path outside the project");
   }
-  return path29.resolve(store);
+  return path30.resolve(store);
 }
 function key(root, file) {
-  const absolute = path29.resolve(root, file);
+  const absolute = path30.resolve(root, file);
   return process.platform === "win32" ? absolute.toLowerCase() : absolute;
 }
 function captureUnityCompilerSnapshot(projectPath, directory, responses) {
-  const root = path29.resolve(projectPath);
+  const root = path30.resolve(projectPath);
   const store = storePath(root, directory);
   if (!responses?.length)
     throw new Error("Snapshot capture needs --compileResponse");
-  const snapshot = { schema: 1, graph: graph(root), responses: [], files: [] };
-  const id = randomUUID5();
-  const stage = path29.join(store, ".stage-" + id);
-  const index = path29.join(store, ".current-" + id);
+  const snapshot = {
+    schema: 2,
+    tree: Object.create(null),
+    graph: graph(root),
+    responses: [],
+    files: []
+  };
+  const id = randomUUID6();
+  const stage = path30.join(store, ".stage-" + id);
+  const index = path30.join(store, ".current-" + id);
   const outputs = new Map;
   const copied = new Map;
   let totalBytes = 0;
   const names = new Set;
   const sources = responses.map((file) => {
-    const responseFile = path29.resolve(root, file);
-    if (!fs28.lstatSync(responseFile).isFile())
+    const responseFile = path30.resolve(root, file);
+    if (!fs29.lstatSync(responseFile).isFile())
       throw new Error("Invalid response file");
-    const lines = fs28.readFileSync(responseFile, "utf8").split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+    const lines = fs29.readFileSync(responseFile, "utf8").split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
     for (const line of lines) {
-      if (!/^(?:[^"\s]|"[^"]*")+$/.test(line) || line.replaceAll('"', "").startsWith("@") || line.includes(placeholder2)) {
+      if (!/^(?:[^"\s]|"[^"]*")+$/.test(line) || line.replaceAll('"', "").startsWith("@") || line.includes(placeholder2) || line.includes(treeRoot)) {
         throw new Error("Unsafe response line in " + file);
       }
       const output = /^[-/](out|refout):(.+)$/i.exec(line.replaceAll('"', ""));
       if (!output)
         continue;
-      const filePath = path29.resolve(root, output[2]);
-      const name = path29.basename(filePath);
-      if (!/\.dll$/i.test(name) || names.has(name.toLowerCase()) || !fs28.lstatSync(filePath).isFile() || !fs28.statSync(filePath).size) {
+      const filePath = path30.resolve(root, output[2]);
+      const name = path30.basename(filePath);
+      if (!/\.dll$/i.test(name) || names.has(name.toLowerCase()) || !fs29.lstatSync(filePath).isFile() || !fs29.statSync(filePath).size) {
         throw new Error("Invalid completed assembly output: " + filePath);
       }
       names.add(name.toLowerCase());
@@ -262092,35 +262255,48 @@ function captureUnityCompilerSnapshot(projectPath, directory, responses) {
     }
     return lines;
   });
-  function stageFile(file) {
-    const source = path29.resolve(root, file);
+  function stageFile(file, config = false) {
+    const source = path30.resolve(root, file);
     if (copied.has(source))
       return copied.get(source);
-    const stat = fs28.lstatSync(source);
-    const ext = path29.extname(source);
+    const stat = fs29.lstatSync(source);
+    const ext = config && /^\.(editorconfig|globalconfig)$/i.test(path30.basename(source)) ? path30.basename(source) : path30.extname(source);
     if (!stat.isFile() || !/^\.[a-z0-9_-]+$/i.test(ext))
       throw new Error("Invalid compiler input: " + source);
     totalBytes += stat.size;
     if (totalBytes > 1024 ** 3)
       throw new Error("Compiler snapshot inputs exceed 1 GiB");
-    const temp = path29.join(stage, randomUUID5());
-    fs28.copyFileSync(source, temp);
+    const temp = path30.join(stage, randomUUID6());
+    fs29.copyFileSync(source, temp);
     const hash = digest2(temp);
     const name = hash + ext;
-    if (fs28.existsSync(path29.join(stage, name)))
-      fs28.unlinkSync(temp);
+    if (fs29.existsSync(path30.join(stage, name)))
+      fs29.unlinkSync(temp);
     else {
-      fs28.renameSync(temp, path29.join(stage, name));
+      fs29.renameSync(temp, path30.join(stage, name));
       snapshot.files.push({ hash, size: stat.size, ext });
     }
     const result = placeholder2 + "/" + name;
     copied.set(source, result);
     return result;
   }
-  fs28.mkdirSync(stage, { recursive: true });
+  function stageScoped(file, scoped, config = false) {
+    const source = path30.resolve(root, file);
+    const rel = path30.relative(root, source).replaceAll("\\", "/");
+    if (rel.startsWith("../") || path30.isAbsolute(rel) || !fs29.lstatSync(source).isFile())
+      throw new Error("Expected a project-relative compiler input: " + source);
+    const generated = rel.startsWith("Library/");
+    const archived = config || generated ? stageFile(source, config) : null;
+    if (!scoped)
+      return archived || rel;
+    snapshot.tree[rel] = archived;
+    return treeRoot + "/" + rel;
+  }
+  fs29.mkdirSync(stage, { recursive: true });
   try {
     const ready = new Set;
     for (const lines of sources) {
+      const scoped = lines.some((line) => /^[-/]analyzerconfig:/i.test(line.replaceAll('"', "")));
       let hasSource = false;
       let hasOut = false;
       const produced = [];
@@ -262136,22 +262312,16 @@ function captureUnityCompilerSnapshot(projectPath, directory, responses) {
         }
         const reference = /^[-/]((?:r|reference):(?:[^=]*=)?|(?:analyzer|additionalfile|analyzerconfig|ruleset):)(.+)$/i.exec(arg);
         if (reference) {
+          if (reference[1].toLowerCase() === "analyzerconfig:")
+            return '-analyzerconfig:"' + stageScoped(reference[2], scoped, true) + '"';
           const file = key(root, reference[2]);
           if (outputs.has(file) && !ready.has(file))
             throw new Error("Supply responses dependency-first");
           return "-" + reference[1] + '"' + (outputs.get(file) || stageFile(reference[2])) + '"';
         }
         if (/\.cs$/i.test(arg) && !/^[-/]\w+:/.test(arg)) {
-          const src = path29.resolve(root, arg);
-          const rel = path29.relative(root, src).replaceAll("\\", "/");
-          if (!fs28.lstatSync(src).isFile())
-            throw new Error("Invalid compiler source: " + src);
           hasSource = true;
-          if (rel.startsWith("Library/"))
-            return '"' + stageFile(src) + '"';
-          if (rel.startsWith("../") || path29.isAbsolute(rel))
-            throw new Error("Source outside project: " + src);
-          return '"' + rel + '"';
+          return '"' + stageScoped(arg, scoped) + '"';
         }
         if (/^[-/](lib|link|resource|linkresource|embed|recurse|keyfile|appconfig|win32res|win32icon|win32manifest|addmodule):/i.test(arg)) {
           throw new Error("Unsupported path option in compiler snapshot: " + arg);
@@ -262166,58 +262336,72 @@ function captureUnityCompilerSnapshot(projectPath, directory, responses) {
     }
     if (graph(root) !== snapshot.graph)
       throw new Error("Project changed while capturing compiler snapshot");
-    fs28.writeFileSync(path29.join(stage, "snapshot.json"), JSON.stringify(snapshot));
-    fs28.renameSync(stage, path29.join(store, id));
-    fs28.writeFileSync(index, id + ":" + digest2(path29.join(store, id, "snapshot.json")));
-    fs28.renameSync(index, path29.join(store, "current"));
+    fs29.writeFileSync(path30.join(stage, "snapshot.json"), JSON.stringify(snapshot));
+    fs29.renameSync(stage, path30.join(store, id));
+    fs29.writeFileSync(index, id + ":" + digest2(path30.join(store, id, "snapshot.json")));
+    fs29.renameSync(index, path30.join(store, "current"));
     return id;
   } finally {
-    fs28.rmSync(stage, { force: true, recursive: true });
-    fs28.rmSync(index, { force: true });
+    fs29.rmSync(stage, { force: true, recursive: true });
+    fs29.rmSync(index, { force: true });
   }
 }
 function materializeCompilerSnapshot(root, directory, scratch) {
   const store = storePath(root, directory);
-  const pointer = /^([a-f0-9-]{36}):([a-f0-9]{64})$/.exec(fs28.readFileSync(path29.join(store, "current"), "utf8"));
+  const pointer = /^([a-f0-9-]{36}):([a-f0-9]{64})$/.exec(fs29.readFileSync(path30.join(store, "current"), "utf8"));
   if (!pointer)
     throw new Error("Invalid compiler snapshot generation");
-  const folder = path29.join(store, pointer[1]);
-  const manifest = path29.join(folder, "snapshot.json");
+  const folder = path30.join(store, pointer[1]);
+  const manifest = path30.join(folder, "snapshot.json");
   if (digest2(manifest) !== pointer[2])
     throw new Error("Damaged compiler manifest");
-  const snapshot = JSON.parse(fs28.readFileSync(manifest, "utf8"));
-  if (snapshot.schema !== 1 || !snapshot.responses.length || snapshot.graph !== graph(root)) {
+  const snapshot = JSON.parse(fs29.readFileSync(manifest, "utf8"));
+  if (snapshot.schema !== 2 || !snapshot.responses.length || snapshot.graph !== graph(root)) {
     throw new Error("Compiler graph changed or snapshot invalid. Capture from a fresh Unity build.");
   }
   for (const { hash, size, ext } of snapshot.files) {
     if (!/^[a-f0-9]{64}$/.test(hash) || !/^\.[a-z0-9_-]+$/i.test(ext))
       throw new Error("Invalid compiler input name");
-    const file = path29.join(folder, hash + ext);
-    const stat = fs28.lstatSync(file);
+    const file = path30.join(folder, hash + ext);
+    const stat = fs29.lstatSync(file);
     if (!stat.isFile() || stat.size !== size || digest2(file) !== hash)
       throw new Error("Damaged compiler input: " + file);
   }
+  const tree = path30.join(scratch, "project");
+  for (const [rel, archived] of Object.entries(snapshot.tree)) {
+    const dest = path30.resolve(tree, rel);
+    if (!dest.startsWith(tree + path30.sep))
+      throw new Error("Invalid compiler tree path");
+    const original = path30.join(root, rel);
+    const source = archived ? archived.replace(placeholder2, () => folder) : original;
+    if (archived && !rel.startsWith("Library/") && (!fs29.lstatSync(original, { throwIfNoEntry: false })?.isFile() || digest2(original) !== path30.basename(source).slice(0, 64)))
+      throw new Error("Analyzer config changed: " + rel);
+    fs29.mkdirSync(path30.dirname(dest), { recursive: true });
+    fs29.copyFileSync(source, dest, fs29.constants.COPYFILE_FICLONE);
+  }
   return snapshot.responses.map((args, i) => {
-    const response = path29.join(scratch, "snapshot-" + i + ".rsp");
-    fs28.writeFileSync(response, args.join(`
-`).replaceAll(placeholder2, () => folder));
+    const response = path30.join(scratch, "snapshot-" + i + ".rsp");
+    fs29.writeFileSync(response, args.join(`
+`).replaceAll(placeholder2, () => folder).replaceAll(treeRoot, () => tree));
     return response;
   });
 }
-var placeholder2 = "__GAME_CI_SNAPSHOT__";
-var init_compiler_snapshot = () => {};
+var treeRoot = "__GAME_CI_PROJECT__", configName, placeholder2 = "__GAME_CI_SNAPSHOT__";
+var init_compiler_snapshot = __esm(() => {
+  configName = /\.(editorconfig|globalconfig)$/i;
+});
 
 // plugins/orchestrator/src/cli-plugin/compiler-check.ts
 import { spawn as spawn5 } from "node:child_process";
 import { existsSync as existsSync7, mkdtempSync, readFileSync as readFileSync7, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import { tmpdir } from "node:os";
-import path30 from "node:path";
+import path31 from "node:path";
 function resolveKey(root, file) {
-  const key = path30.resolve(root, file.replaceAll('"', ""));
+  const key = path31.resolve(root, file.replaceAll('"', ""));
   return process.platform === "win32" ? key.toLowerCase() : key;
 }
 function readAssembly(root, file, scratch) {
-  const args = readFileSync7(path30.resolve(root, file), "utf8").split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+  const args = readFileSync7(path31.resolve(root, file), "utf8").split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
   const outputs = new Map;
   let hasSource = false;
   let hasOutput = false;
@@ -262230,10 +262414,10 @@ function readAssembly(root, file, scratch) {
     const output = /^[-/](out|refout):(.+)$/i.exec(value);
     if (output) {
       const [, option, destination] = output;
-      const name = path30.basename(destination);
+      const name = path31.basename(destination);
       if (!/\.dll$/i.test(name))
         throw new Error(`Expected a DLL output in ${file}`);
-      const local = path30.join(scratch, name);
+      const local = path31.join(scratch, name);
       outputs.set(resolveKey(root, destination), local);
       lines.push(`-${option}:"${local}"`);
       if (option.toLowerCase() === "out")
@@ -262261,9 +262445,9 @@ async function checkUnityAssemblies(check) {
   if (!check.compilerPath || !check.snapshot && !check.responses?.length) {
     throw new Error("--compileOnly requires --compilerPath and --compileResponse or --compilerSnapshot");
   }
-  const root = path30.resolve(check.projectPath);
-  const compiler = path30.resolve(root, check.compilerPath);
-  const scratch = mkdtempSync(path30.join(tmpdir(), "game-ci-compile-"));
+  const root = path31.resolve(check.projectPath);
+  const compiler = path31.resolve(root, check.compilerPath);
+  const scratch = mkdtempSync(path31.join(tmpdir(), "game-ci-compile-"));
   try {
     if (check.snapshot && check.responses?.length)
       throw new Error("Specify responses or a compiler snapshot, not both");
@@ -262283,7 +262467,7 @@ async function checkUnityAssemblies(check) {
     const ready = new Set;
     for (const [index, { file, lines, outputs }] of assemblies.entries()) {
       const args = lines.map((line) => {
-        const reference = /^[-/](?:r|reference):([^=]*=)?(.+)$/i.exec(line);
+        const reference = /^[-/](?:r|reference):([^=]*=)?(.+)$/i.exec(line.replaceAll('"', ""));
         if (!reference)
           return line;
         const key = resolveKey(root, reference[2]);
@@ -262294,7 +262478,7 @@ async function checkUnityAssemblies(check) {
           throw new Error(`Order responses dependency-first before ${file}`);
         return `-r:${reference[1] || ""}"${local}"`;
       });
-      const response = path30.join(scratch, index + ".rsp");
+      const response = path31.join(scratch, index + ".rsp");
       writeFileSync3(response, args.join(`
 `) + `
 `);
@@ -262302,7 +262486,7 @@ async function checkUnityAssemblies(check) {
         return false;
       for (const [key, local] of outputs) {
         if (!existsSync7(local))
-          throw new Error(`Compiler produced no ${path30.basename(local)} for ${file}`);
+          throw new Error(`Compiler produced no ${path31.basename(local)} for ${file}`);
         ready.add(key);
       }
     }
@@ -262323,7 +262507,8 @@ __export(exports_cli_plugin, {
   captureUnityCompilerSnapshot: () => captureUnityCompilerSnapshot,
   checkUnityAssemblies: () => checkUnityAssemblies,
   createBuildParametersFromCliOptions: () => createBuildParametersFromCliOptions,
-  default: () => cli_plugin_default
+  default: () => cli_plugin_default,
+  seedSubmodulePins: () => seedSubmodulePins
 });
 var orchestratorPlugin, cli_plugin_default;
 var init_cli_plugin = __esm(() => {
@@ -262345,6 +262530,7 @@ var init_cli_plugin = __esm(() => {
   init_provider_adapter();
   init_orchestrator();
   init_image_tag();
+  init_seed_submodules();
   init_compiler_snapshot();
   init_compiler_check();
   orchestratorPlugin = {
@@ -262513,25 +262699,25 @@ function parseSteamCmdOutput(output, exitCode) {
 
 // plugins/steam-deploy/src/steamcmd-runner.ts
 import { spawn as spawn6 } from "node:child_process";
-import * as fs30 from "node:fs";
-import * as path31 from "node:path";
+import * as fs31 from "node:fs";
+import * as path32 from "node:path";
 function findLocalSteamCmd(explicitPath) {
   if (explicitPath)
-    return fs30.existsSync(explicitPath) ? explicitPath : null;
-  return LOCAL_STEAMCMD_CANDIDATES.find((candidate) => fs30.existsSync(candidate)) ?? null;
+    return fs31.existsSync(explicitPath) ? explicitPath : null;
+  return LOCAL_STEAMCMD_CANDIDATES.find((candidate) => fs31.existsSync(candidate)) ?? null;
 }
 function resolveUseDocker(mode, steamCmdPath) {
   return mode === "docker" || mode === "auto" && !findLocalSteamCmd(steamCmdPath);
 }
 function resolveSteamHome(explicit) {
-  return explicit ?? process.env.STEAM_HOME ?? path31.join(process.env.HOME ?? process.env.USERPROFILE ?? ".", "Steam");
+  return explicit ?? process.env.STEAM_HOME ?? path32.join(process.env.HOME ?? process.env.USERPROFILE ?? ".", "Steam");
 }
 function writeConfigVdfIfProvided(steamHome, configVdfBase64) {
   if (!configVdfBase64)
     return;
-  const configDir = path31.join(steamHome, "config");
-  fs30.mkdirSync(configDir, { recursive: true });
-  fs30.writeFileSync(path31.join(configDir, "config.vdf"), Buffer.from(configVdfBase64, "base64"));
+  const configDir = path32.join(steamHome, "config");
+  fs31.mkdirSync(configDir, { recursive: true });
+  fs31.writeFileSync(path32.join(configDir, "config.vdf"), Buffer.from(configVdfBase64, "base64"));
 }
 function loginArgs(options) {
   const loginArgsBase = options.password ? [options.username, options.password] : [options.username];
@@ -262746,8 +262932,8 @@ var init_steam_build_verifier = __esm(() => {
 });
 
 // plugins/steam-deploy/src/steam-deploy-command.ts
-import * as fs31 from "node:fs";
-import * as path32 from "node:path";
+import * as fs32 from "node:fs";
+import * as path33 from "node:path";
 
 class SteamDeployCommand {
   name = "Deploy steam";
@@ -262832,7 +263018,7 @@ class SteamDeployCommand {
     if (!buildPath) {
       throw new Error("A build path is required: game-ci deploy steam <buildPath>");
     }
-    if (!fs31.existsSync(buildPath)) {
+    if (!fs32.existsSync(buildPath)) {
       throw new Error(`Build path does not exist: ${buildPath}`);
     }
     const username = process.env.STEAM_USERNAME;
@@ -262867,7 +263053,7 @@ class SteamDeployCommand {
     if (skipPrimaryDepot && (options.depotPath || options.depotInstallScriptPath || fileMappings || fileProperties || extraExclusions)) {
       throw new Error("--skipPrimaryDepot cannot be combined with --depotPath, --depotInstallScriptPath, --fileMapping, --fileProperty, or --extraExclusions.");
     }
-    const absoluteBuildPath = path32.resolve(buildPath);
+    const absoluteBuildPath = path33.resolve(buildPath);
     const contentRoot = resolveUseDocker(mode, options.steamCmdPath) ? "/build" : absoluteBuildPath.replace(/\\/g, "/");
     const extraDepots = this.collectExtraDepots(options, depotId);
     const primaryLocalPath = options.depotPath ? `./${options.depotPath.replace(/^\.?\/*/, "")}/*` : undefined;
@@ -262902,10 +263088,10 @@ class SteamDeployCommand {
         extraExclusions: depot.isPrimary ? extraExclusions : undefined,
         includeDebugSymbols
       });
-      fs31.writeFileSync(path32.join(absoluteBuildPath, `depot_build_${depot.depotId}.vdf`), depotVdf, "utf8");
+      fs32.writeFileSync(path33.join(absoluteBuildPath, `depot_build_${depot.depotId}.vdf`), depotVdf, "utf8");
     }
     const appVdf = generateAppVdf({ appId, depots: depotEntries, branch, description }).replace('"contentroot" "./"', `"contentroot" "${contentRoot}"`).replace('"buildoutput" "./"', `"buildoutput" "${contentRoot}"`);
-    fs31.writeFileSync(path32.join(absoluteBuildPath, "manifest.vdf"), appVdf, "utf8");
+    fs32.writeFileSync(path33.join(absoluteBuildPath, "manifest.vdf"), appVdf, "utf8");
     const depotIdList = depotEntries.map((d) => d.depotId).join(", ");
     console.log(`Deploying ${absoluteBuildPath} to Steam app ${appId}, depot(s) ${depotIdList}, branch "${branch}"`);
     const result = await this.runner.run({
@@ -263048,15 +263234,15 @@ var init_src = __esm(() => {
 });
 
 // plugins/runtime-test-framework/src/resolve-player-executable.ts
-import * as fs32 from "node:fs";
-import * as path33 from "node:path";
+import * as fs33 from "node:fs";
+import * as path34 from "node:path";
 function resolvePlayerExecutable(buildPath, platform = process.platform) {
-  const stat = fs32.statSync(buildPath);
+  const stat = fs33.statSync(buildPath);
   if (platform === "darwin") {
     const appBundle = stat.isDirectory() && buildPath.endsWith(".app") ? buildPath : findSingleMatch(buildPath, stat, (name) => name.endsWith(".app"));
-    const bundleName = path33.basename(appBundle, ".app");
-    const macOsBinary = path33.join(appBundle, "Contents", "MacOS", bundleName);
-    if (!fs32.existsSync(macOsBinary)) {
+    const bundleName = path34.basename(appBundle, ".app");
+    const macOsBinary = path34.join(appBundle, "Contents", "MacOS", bundleName);
+    if (!fs33.existsSync(macOsBinary)) {
       throw new Error(`Expected a macOS executable at ${macOsBinary} (derived from the .app bundle's own name) but it does not exist.`);
     }
     return macOsBinary;
@@ -263070,7 +263256,7 @@ function resolvePlayerExecutable(buildPath, platform = process.platform) {
     return buildPath;
   return findSingleMatch(buildPath, stat, (name, fullPath) => {
     try {
-      const fileStat = fs32.statSync(fullPath);
+      const fileStat = fs33.statSync(fullPath);
       return fileStat.isFile() && (fileStat.mode & 73) !== 0;
     } catch {
       return false;
@@ -263081,15 +263267,15 @@ function findSingleMatch(buildPath, stat, predicate) {
   if (!stat.isDirectory()) {
     throw new Error(`${buildPath} is neither a matching executable nor a directory containing one.`);
   }
-  const entries = fs32.readdirSync(buildPath);
-  const matches = entries.filter((name) => predicate(name, path33.join(buildPath, name)));
+  const entries = fs33.readdirSync(buildPath);
+  const matches = entries.filter((name) => predicate(name, path34.join(buildPath, name)));
   if (matches.length === 0) {
     throw new Error(`No player executable found in ${buildPath}.`);
   }
   if (matches.length > 1) {
     throw new Error(`Multiple candidate executables found in ${buildPath}: ${matches.join(", ")}. Pass the exact executable path instead.`);
   }
-  return path33.join(buildPath, matches[0]);
+  return path34.join(buildPath, matches[0]);
 }
 var init_resolve_player_executable = () => {};
 
@@ -263124,10 +263310,10 @@ function summarizeRuntimeTestResults(results) {
 
 // plugins/runtime-test-framework/src/launch-and-collect-results.ts
 import { spawn as spawn7 } from "node:child_process";
-import * as fs33 from "node:fs";
+import * as fs34 from "node:fs";
 async function launchAndCollectResults(options, spawnFn = spawn7) {
-  if (fs33.existsSync(options.resultsPath)) {
-    fs33.unlinkSync(options.resultsPath);
+  if (fs34.existsSync(options.resultsPath)) {
+    fs34.unlinkSync(options.resultsPath);
   }
   const child = spawnFn(options.executablePath, options.extraArgs ?? [], {
     env: {
@@ -263154,10 +263340,10 @@ async function launchAndCollectResults(options, spawnFn = spawn7) {
   if (timedOut) {
     throw new Error(`Runtime test player did not exit within ${options.timeoutMs}ms and was killed. ` + "Increase --timeout, or check whether the in-game test harness is hanging.");
   }
-  if (!fs33.existsSync(options.resultsPath)) {
+  if (!fs34.existsSync(options.resultsPath)) {
     throw new Error(`Runtime test player exited (code ${exitCode}) without writing a results file to ${options.resultsPath}. ` + "Check that the in-game test harness reads GAME_CI_RUNTIME_TEST_RESULTS_PATH and writes to it before exiting.");
   }
-  const raw = fs33.readFileSync(options.resultsPath, "utf8");
+  const raw = fs34.readFileSync(options.resultsPath, "utf8");
   const results = parseRuntimeTestResults(raw);
   return { results, exitCode, timedOut };
 }
@@ -263165,7 +263351,7 @@ var init_launch_and_collect_results = () => {};
 
 // plugins/runtime-test-framework/src/runtime-test-command.ts
 import * as os5 from "node:os";
-import * as path34 from "node:path";
+import * as path35 from "node:path";
 
 class RuntimeTestCommand {
   name = "Test runtime";
@@ -263187,7 +263373,7 @@ class RuntimeTestCommand {
     if (!buildPath) {
       throw new Error("A build path is required: game-ci test-runtime <buildPath>");
     }
-    const resultsPath = options.resultsPath ?? path34.join(os5.tmpdir(), `game-ci-runtime-test-results-${Date.now()}.json`);
+    const resultsPath = options.resultsPath ?? path35.join(os5.tmpdir(), `game-ci-runtime-test-results-${Date.now()}.json`);
     const executablePath = resolvePlayerExecutable(buildPath);
     const extraArgs = options.args ? options.args.split(" ").filter(Boolean) : [];
     console.log(`Launching ${executablePath} for runtime tests (results: ${resultsPath})`);
@@ -263253,13 +263439,13 @@ var init_src2 = __esm(() => {
 });
 
 // plugins/bevy/src/bevy-project-detector.ts
-import * as fs34 from "node:fs";
-import * as path35 from "node:path";
+import * as fs35 from "node:fs";
+import * as path36 from "node:path";
 function isBevyProject(projectPath) {
-  const cargoTomlPath = path35.join(projectPath, "Cargo.toml");
-  if (!fs34.existsSync(cargoTomlPath))
+  const cargoTomlPath = path36.join(projectPath, "Cargo.toml");
+  if (!fs35.existsSync(cargoTomlPath))
     return false;
-  return hasBevyDependency(fs34.readFileSync(cargoTomlPath, "utf8"));
+  return hasBevyDependency(fs35.readFileSync(cargoTomlPath, "utf8"));
 }
 function hasBevyDependency(cargoTomlContent) {
   return /^\s*bevy\s*=/m.test(cargoTomlContent) || /^\[dependencies\.bevy\]/m.test(cargoTomlContent);
@@ -263276,23 +263462,23 @@ function readCargoPackageVersion(cargoTomlContent) {
   return packageMatch ? packageMatch[1] : null;
 }
 function readRustToolchainVersion(projectPath) {
-  const tomlPath = path35.join(projectPath, "rust-toolchain.toml");
-  if (fs34.existsSync(tomlPath)) {
-    const content = fs34.readFileSync(tomlPath, "utf8");
+  const tomlPath = path36.join(projectPath, "rust-toolchain.toml");
+  if (fs35.existsSync(tomlPath)) {
+    const content = fs35.readFileSync(tomlPath, "utf8");
     const match = /channel\s*=\s*"([^"]+)"/.exec(content);
     if (match)
       return match[1];
   }
-  const legacyPath = path35.join(projectPath, "rust-toolchain");
-  if (fs34.existsSync(legacyPath)) {
-    const content = fs34.readFileSync(legacyPath, "utf8").trim();
+  const legacyPath = path36.join(projectPath, "rust-toolchain");
+  if (fs35.existsSync(legacyPath)) {
+    const content = fs35.readFileSync(legacyPath, "utf8").trim();
     if (content)
       return content;
   }
   return "stable";
 }
 function readCargoToml(projectPath) {
-  return fs34.readFileSync(path35.join(projectPath, "Cargo.toml"), "utf8");
+  return fs35.readFileSync(path36.join(projectPath, "Cargo.toml"), "utf8");
 }
 var init_bevy_project_detector = () => {};
 
@@ -263354,8 +263540,8 @@ class CargoRunner {
 var init_cargo_runner = () => {};
 
 // plugins/bevy/src/bevy-build-command.ts
-import * as fs35 from "node:fs";
-import * as path36 from "node:path";
+import * as fs36 from "node:fs";
+import * as path37 from "node:path";
 
 class BevyBuildCommand {
   cargoRunner;
@@ -263385,16 +263571,16 @@ class BevyBuildCommand {
   }
   async execute(options) {
     const projectPath = options.projectPath || ".";
-    const absoluteProjectPath = path36.resolve(projectPath);
-    if (!fs35.existsSync(path36.join(absoluteProjectPath, "Cargo.toml"))) {
+    const absoluteProjectPath = path37.resolve(projectPath);
+    if (!fs36.existsSync(path37.join(absoluteProjectPath, "Cargo.toml"))) {
       throw new Error(`No Cargo.toml found at "${absoluteProjectPath}".`);
     }
     if (!isBevyProject(absoluteProjectPath)) {
-      throw new Error(`No bevy dependency found in "${path36.join(absoluteProjectPath, "Cargo.toml")}" - this command is Bevy-specific.`);
+      throw new Error(`No bevy dependency found in "${path37.join(absoluteProjectPath, "Cargo.toml")}" - this command is Bevy-specific.`);
     }
     const packageName = readCargoPackageName(readCargoToml(absoluteProjectPath));
     if (!packageName) {
-      throw new Error(`Could not determine the package/binary name from "${path36.join(absoluteProjectPath, "Cargo.toml")}".`);
+      throw new Error(`Could not determine the package/binary name from "${path37.join(absoluteProjectPath, "Cargo.toml")}".`);
     }
     console.log(`Building ${packageName} (cargo build${options.debug ? "" : " --release"}${options.target ? ` --target ${options.target}` : ""})`);
     const result = await this.cargoRunner.build(absoluteProjectPath, {
@@ -263406,18 +263592,18 @@ class BevyBuildCommand {
     if (!result.success) {
       throw new Error(`cargo build failed: ${result.output}`);
     }
-    const outputDir = path36.join(absoluteProjectPath, cargoOutputDir(options.target, options.debug));
+    const outputDir = path37.join(absoluteProjectPath, cargoOutputDir(options.target, options.debug));
     const binaryName = binaryFileName(packageName, options.target);
-    const binaryPath = path36.join(outputDir, binaryName);
-    if (!fs35.existsSync(binaryPath)) {
+    const binaryPath = path37.join(outputDir, binaryName);
+    if (!fs36.existsSync(binaryPath)) {
       throw new Error(`cargo build reported success but the expected binary was not found at "${binaryPath}". ` + "If your Cargo.toml defines a different [[bin]] name than the package name, this needs investigating.");
     }
     console.log(`Built ${binaryPath}`);
     if (options.outputPath) {
-      const destDir = path36.resolve(options.outputPath);
-      fs35.mkdirSync(destDir, { recursive: true });
-      const destPath = path36.join(destDir, binaryName);
-      fs35.copyFileSync(binaryPath, destPath);
+      const destDir = path37.resolve(options.outputPath);
+      fs36.mkdirSync(destDir, { recursive: true });
+      const destPath = path37.join(destDir, binaryName);
+      fs36.copyFileSync(binaryPath, destPath);
       console.log(`Copied to ${destPath}`);
     }
     return true;
@@ -263429,8 +263615,8 @@ var init_bevy_build_command = __esm(() => {
 });
 
 // plugins/bevy/src/bevy-test-command.ts
-import * as fs36 from "node:fs";
-import * as path37 from "node:path";
+import * as fs37 from "node:fs";
+import * as path38 from "node:path";
 
 class BevyTestCommand {
   cargoRunner;
@@ -263453,12 +263639,12 @@ class BevyTestCommand {
   }
   async execute(options) {
     const projectPath = options.projectPath || ".";
-    const absoluteProjectPath = path37.resolve(projectPath);
-    if (!fs36.existsSync(path37.join(absoluteProjectPath, "Cargo.toml"))) {
+    const absoluteProjectPath = path38.resolve(projectPath);
+    if (!fs37.existsSync(path38.join(absoluteProjectPath, "Cargo.toml"))) {
       throw new Error(`No Cargo.toml found at "${absoluteProjectPath}".`);
     }
     if (!isBevyProject(absoluteProjectPath)) {
-      throw new Error(`No bevy dependency found in "${path37.join(absoluteProjectPath, "Cargo.toml")}" - this command is Bevy-specific.`);
+      throw new Error(`No bevy dependency found in "${path38.join(absoluteProjectPath, "Cargo.toml")}" - this command is Bevy-specific.`);
     }
     console.log(`Testing project at ${absoluteProjectPath} (cargo test --release)`);
     const result = await this.cargoRunner.test(absoluteProjectPath, {
@@ -263615,10 +263801,10 @@ async function uploadAsset(options, uploadUrl, assetName, content, contentType) 
 }
 
 // plugins/github-release-deploy/src/github-release-deploy-command.ts
-import * as fs37 from "node:fs";
-import * as path38 from "node:path";
+import * as fs38 from "node:fs";
+import * as path39 from "node:path";
 function contentTypeFor(filePath) {
-  return CONTENT_TYPES[path38.extname(filePath).toLowerCase()] ?? "application/octet-stream";
+  return CONTENT_TYPES[path39.extname(filePath).toLowerCase()] ?? "application/octet-stream";
 }
 
 class GithubReleaseDeployCommand {
@@ -263655,7 +263841,7 @@ class GithubReleaseDeployCommand {
     if (!buildPath) {
       throw new Error("A build path is required: game-ci deploy github-release <buildPath>");
     }
-    if (!fs37.existsSync(buildPath)) {
+    if (!fs38.existsSync(buildPath)) {
       throw new Error(`Build path does not exist: ${buildPath}`);
     }
     const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
@@ -263692,7 +263878,7 @@ class GithubReleaseDeployCommand {
         console.log(`Replacing existing asset "${file.assetName}".`);
         await deleteAsset(apiOptions, existing.id);
       }
-      const content = fs37.readFileSync(file.absolutePath);
+      const content = fs38.readFileSync(file.absolutePath);
       await uploadAsset(apiOptions, release.upload_url, file.assetName, content, contentTypeFor(file.absolutePath));
       console.log(`Uploaded "${file.assetName}" (${content.byteLength} bytes).`);
     }
@@ -263700,16 +263886,16 @@ class GithubReleaseDeployCommand {
     return true;
   }
   collectFiles(buildPath, assetNameOverride) {
-    const absoluteBuildPath = path38.resolve(buildPath);
-    const stat = fs37.statSync(absoluteBuildPath);
+    const absoluteBuildPath = path39.resolve(buildPath);
+    const stat = fs38.statSync(absoluteBuildPath);
     if (stat.isFile()) {
-      return [{ absolutePath: absoluteBuildPath, assetName: assetNameOverride || path38.basename(absoluteBuildPath) }];
+      return [{ absolutePath: absoluteBuildPath, assetName: assetNameOverride || path39.basename(absoluteBuildPath) }];
     }
     if (assetNameOverride) {
       throw new Error("--assetName is only valid when buildPath is a single file, not a directory.");
     }
-    return fs37.readdirSync(absoluteBuildPath, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => ({
-      absolutePath: path38.join(absoluteBuildPath, entry.name),
+    return fs38.readdirSync(absoluteBuildPath, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => ({
+      absolutePath: path39.join(absoluteBuildPath, entry.name),
       assetName: entry.name
     }));
   }
@@ -263804,7 +263990,7 @@ class ButlerRunner {
 var init_butler_runner = () => {};
 
 // plugins/itch-deploy/src/itch-deploy-command.ts
-import * as fs38 from "node:fs";
+import * as fs39 from "node:fs";
 
 class ItchDeployCommand {
   name = "Deploy itch";
@@ -263837,7 +264023,7 @@ class ItchDeployCommand {
     if (!buildPath) {
       throw new Error("A build path is required: game-ci deploy itch <buildPath>");
     }
-    if (!fs38.existsSync(buildPath)) {
+    if (!fs39.existsSync(buildPath)) {
       throw new Error(`Build path does not exist: ${buildPath}`);
     }
     if (!process.env.BUTLER_API_KEY) {
@@ -264079,8 +264265,8 @@ function serializeCsv(table) {
 }
 
 // plugins/pseudo-localization/src/pseudo-localize-command.ts
-import * as fs39 from "node:fs";
-import * as path39 from "node:path";
+import * as fs40 from "node:fs";
+import * as path40 from "node:path";
 
 class PseudoLocalizeCommand {
   name = "Pseudo-localize";
@@ -264107,7 +264293,7 @@ class PseudoLocalizeCommand {
     if (!projectPath) {
       throw new Error("A project path is required: game-ci pseudo-localize <projectPath>");
     }
-    if (!fs39.existsSync(projectPath)) {
+    if (!fs40.existsSync(projectPath)) {
       throw new Error(`Project path does not exist: ${projectPath}`);
     }
     const sourceLocale = options.sourceLocale ?? "en";
@@ -264115,7 +264301,7 @@ class PseudoLocalizeCommand {
     const expansionFactor = options.expansionFactor ?? 1.3;
     const sourceFile = this.findSourceFile(projectPath, sourceLocale);
     const format = detectFormat(sourceFile);
-    const table = parseTable(fs39.readFileSync(sourceFile, "utf8"), format);
+    const table = parseTable(fs40.readFileSync(sourceFile, "utf8"), format);
     const keys = Object.keys(table);
     if (keys.length === 0) {
       throw new Error(`Source table "${sourceFile}" contains no strings.`);
@@ -264124,17 +264310,17 @@ class PseudoLocalizeCommand {
     for (const [key, value] of Object.entries(table)) {
       pseudoTable[key] = pseudoLocalize(value, { expansionFactor });
     }
-    const outputDir = options.outputPath ? path39.resolve(options.outputPath) : path39.resolve(projectPath);
-    fs39.mkdirSync(outputDir, { recursive: true });
-    const outputFile = path39.join(outputDir, `${outputLocale}.${format}`);
-    fs39.writeFileSync(outputFile, serializeTable(pseudoTable, format), "utf8");
+    const outputDir = options.outputPath ? path40.resolve(options.outputPath) : path40.resolve(projectPath);
+    fs40.mkdirSync(outputDir, { recursive: true });
+    const outputFile = path40.join(outputDir, `${outputLocale}.${format}`);
+    fs40.writeFileSync(outputFile, serializeTable(pseudoTable, format), "utf8");
     console.log(`Pseudo-localized ${keys.length} string(s) from "${sourceFile}" to "${outputFile}".`);
     return true;
   }
   findSourceFile(projectPath, sourceLocale) {
     for (const extension of ["json", "csv"]) {
-      const candidate = path39.join(projectPath, `${sourceLocale}.${extension}`);
-      if (fs39.existsSync(candidate))
+      const candidate = path40.join(projectPath, `${sourceLocale}.${extension}`);
+      if (fs40.existsSync(candidate))
         return candidate;
     }
     throw new Error(`No source localization table found for locale "${sourceLocale}" in "${projectPath}" (looked for ${sourceLocale}.json and ${sourceLocale}.csv).`);
@@ -264291,9 +264477,9 @@ class WindowsSigner {
 var init_windows_signer = () => {};
 
 // plugins/code-signing/src/sign-command.ts
-import * as fs40 from "node:fs";
+import * as fs41 from "node:fs";
 import * as os6 from "node:os";
-import * as path40 from "node:path";
+import * as path41 from "node:path";
 
 class SignCommand {
   macosSigner;
@@ -264334,7 +264520,7 @@ class SignCommand {
     if (!buildPath) {
       throw new Error("A build path is required: game-ci sign <buildPath>");
     }
-    if (!fs40.existsSync(buildPath)) {
+    if (!fs41.existsSync(buildPath)) {
       throw new Error(`Build path does not exist: ${buildPath}`);
     }
     if (options.platform === "macos") {
@@ -264369,14 +264555,14 @@ class SignCommand {
     if (!appleId || !teamId || !appSpecificPassword) {
       throw new Error("$APPLE_ID, $APPLE_TEAM_ID, and $APPLE_APP_SPECIFIC_PASSWORD must all be set as environment variables to notarize " + "(never as CLI arguments), or pass --notarize=false to sign without notarizing.");
     }
-    const zipPath = path40.join(os6.tmpdir(), `${path40.basename(appPath)}-${Date.now()}.zip`);
+    const zipPath = path41.join(os6.tmpdir(), `${path41.basename(appPath)}-${Date.now()}.zip`);
     const dittoResult = await this.macosSigner.ditto(appPath, zipPath);
     if (!dittoResult.success) {
       throw new Error(`Failed to zip "${appPath}" for notarization: ${dittoResult.output}`);
     }
     console.log("Submitting for notarization (this can take several minutes)...");
     const notarizeResult = await this.macosSigner.notarize({ archivePath: zipPath, appleId, teamId, appSpecificPassword });
-    fs40.rmSync(zipPath, { force: true });
+    fs41.rmSync(zipPath, { force: true });
     if (!notarizeResult.success) {
       throw new Error(`Notarization failed: ${notarizeResult.output}`);
     }
@@ -264488,11 +264674,11 @@ function parseWorkshopOutput(output, exitCode) {
 
 // plugins/steam-workshop/src/workshop-cmd-runner.ts
 import { spawn as spawn12 } from "node:child_process";
-import * as fs41 from "node:fs";
+import * as fs42 from "node:fs";
 function findLocalSteamCmd2(explicitPath) {
   if (explicitPath)
-    return fs41.existsSync(explicitPath) ? explicitPath : null;
-  return LOCAL_STEAMCMD_CANDIDATES2.find((candidate) => fs41.existsSync(candidate)) ?? null;
+    return fs42.existsSync(explicitPath) ? explicitPath : null;
+  return LOCAL_STEAMCMD_CANDIDATES2.find((candidate) => fs42.existsSync(candidate)) ?? null;
 }
 function runProcess5(spawnFn, command, args) {
   return new Promise((resolve, reject) => {
@@ -264550,8 +264736,8 @@ var init_workshop_cmd_runner = __esm(() => {
 });
 
 // plugins/steam-workshop/src/steam-workshop-command.ts
-import * as fs42 from "node:fs";
-import * as path41 from "node:path";
+import * as fs43 from "node:fs";
+import * as path42 from "node:path";
 
 class SteamWorkshopCommand {
   name = "Deploy steam workshop";
@@ -264584,7 +264770,7 @@ class SteamWorkshopCommand {
     if (!itemPath) {
       throw new Error("An item path is required: game-ci deploy steam-workshop <itemPath>");
     }
-    if (!fs42.existsSync(itemPath)) {
+    if (!fs43.existsSync(itemPath)) {
       throw new Error(`Item path does not exist: ${itemPath}`);
     }
     const username = process.env.STEAM_USERNAME;
@@ -264594,7 +264780,7 @@ class SteamWorkshopCommand {
     }
     const appId = options.appId;
     const mode = options.mode ?? "auto";
-    const absoluteItemPath = path41.resolve(itemPath);
+    const absoluteItemPath = path42.resolve(itemPath);
     const contentFolder = mode === "docker" ? "/build" : absoluteItemPath.replace(/\\/g, "/");
     const vdf = generateWorkshopItemVdf({
       appId,
@@ -264606,7 +264792,7 @@ class SteamWorkshopCommand {
       visibility: options.visibility ?? 0,
       publishedFileId: options.publishedFileId
     });
-    fs42.writeFileSync(path41.join(absoluteItemPath, VDF_FILE_NAME), vdf, "utf8");
+    fs43.writeFileSync(path42.join(absoluteItemPath, VDF_FILE_NAME), vdf, "utf8");
     const action = options.publishedFileId ? `Updating Workshop item ${options.publishedFileId}` : "Publishing a new Workshop item";
     console.log(`${action} for app ${appId} from ${absoluteItemPath}`);
     const runner = new WorkshopCmdRunner;
@@ -268884,6 +269070,9 @@ class OrchestrateBuildOptions {
       description: "Run local C# response files without Unity, provider startup or a player build",
       type: "boolean",
       default: false
+    }).option("seedSubmodulesFrom", {
+      description: "Seed missing exact gitlinks from an absolute local checkout before submodule update",
+      type: "string"
     }).option("captureCompilerSnapshot", {
       description: "Capture trusted response files after a completed build into this absolute directory",
       type: "string"
@@ -268965,6 +269154,14 @@ class OrchestrateBuildOptions {
 class UnityOrchestrateCommand extends CommandBase {
   async execute(options) {
     await Promise.resolve().then(() => init_cli_plugin());
+    if (options.seedSubmodulesFrom) {
+      if (options.captureCompilerSnapshot || options.compileOnly || options.compilerSnapshot) {
+        throw new Error("Seed submodules separately before checkout and compilation");
+      }
+      const result = seedSubmodulePins(String(options.projectPath || "."), String(options.seedSubmodulesFrom));
+      log.info("Submodule pins " + JSON.stringify(result));
+      return true;
+    }
     if (options.captureCompilerSnapshot) {
       if (options.compileOnly || options.compilerSnapshot)
         throw new Error("Capture and replay require separate invocations");

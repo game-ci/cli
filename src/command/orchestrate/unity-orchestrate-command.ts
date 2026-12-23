@@ -26,7 +26,16 @@ export class UnityOrchestrateCommand extends CommandBase implements CommandInter
       createBuildParametersFromCliOptions,
       checkUnityAssemblies,
       captureUnityCompilerSnapshot,
+      seedSubmodulePins,
     } = await import("@game-ci/orchestrator/cli-plugin");
+    if (options.seedSubmodulesFrom) {
+      if (options.captureCompilerSnapshot || options.compileOnly || options.compilerSnapshot) {
+        throw new Error("Seed submodules separately before checkout and compilation");
+      }
+      const result = seedSubmodulePins(String(options.projectPath || "."),String(options.seedSubmodulesFrom));
+      log.info("Submodule pins " + JSON.stringify(result));
+      return true;
+    }
     if (options.captureCompilerSnapshot) {
       if (options.compileOnly || options.compilerSnapshot)
         throw new Error("Capture and replay require separate invocations");

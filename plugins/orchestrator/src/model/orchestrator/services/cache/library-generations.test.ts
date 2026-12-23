@@ -90,6 +90,26 @@ describe('Library generations on disk', () => {
     expect(item()).toBe('first');
   });
 
+  it('defers consuming restores and pruning while a publisher owns the slot', () => {
+    const opts = { transfer: 'rotate' as const };
+    for (let i = 0; i < 2; i++) {
+      const session = begin(opts);
+      imported('good' + i);
+      session.publish();
+    }
+    const lock = path.join(path.dirname(entries()[0]), '.rotation-lock');
+    fs.mkdirSync(lock);
+    const third = begin(opts);
+    expect(entries()).toHaveLength(3);
+    third.publish();
+    expect(entries()).toHaveLength(4);
+    fs.rmdirSync(lock);
+    const fourth = begin(opts);
+    expect(entries()).toHaveLength(2);
+    fourth.publish();
+    expect(entries()).toHaveLength(2);
+  });
+
   it('keeps older and fallback seeds untouched when a newer snapshot is damaged', () => {
     const first = begin();
     imported('good');

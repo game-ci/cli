@@ -369,6 +369,7 @@ export function createPlugin(): OrchestratorPlugin {
   // State that needs to persist between beforeLocalBuild / afterLocalBuild
   let childWorkspaceConfig: any;
   let library: LibraryGenerations | undefined;
+  let generationPolicy: string | undefined;
   let localCacheState: { cacheRoot: string; cacheKey: string } | undefined;
   let unityLogTail: { stop: () => void } | undefined;
 
@@ -471,6 +472,11 @@ export function createPlugin(): OrchestratorPlugin {
     },
 
     async beforeLocalBuild(ws: string): Promise<void> {
+      // The finally hook can run even if setup fails before a cache session exists.
+      library = undefined;
+      localCacheState = undefined;
+      generationPolicy = getInput('libraryCachePolicy') || coreParams.libraryCachePolicy;
+
       // ── Git integrity checks ───────────────────────────────────
       if (config.gitIntegrityCheck) {
         core.info('Running git integrity checks...');
@@ -585,8 +591,6 @@ export function createPlugin(): OrchestratorPlugin {
       }
 
       // ── Local cache restore ────────────────────────────────────
-      const generationPolicy = getInput('libraryCachePolicy') || coreParams.libraryCachePolicy;
-      library = undefined;
       if (config.localCacheEnabled) {
         const { LocalCacheService } =
           await import('./model/orchestrator/services/cache/local-cache-service');
@@ -628,11 +632,6 @@ export function createPlugin(): OrchestratorPlugin {
           });
         }
       }
-
-      library = LibraryGenerations.begin(generationPolicy, {
-        ...coreParams,
-        projectPath: path.resolve(ws, coreParams.projectPath || '.'),
-      });
 
       // ── UPM offline fingerprinting ─────────────────────────────
       if (config.upmOfflineEnabled && config.localCacheEnabled && localCacheState) {
@@ -711,6 +710,11 @@ export function createPlugin(): OrchestratorPlugin {
         core.info(`[Sync] Applying sync strategy: ${syncStrategy}`);
         await this.applySyncStrategy(ws);
       }
+
+      library = LibraryGenerations.begin(generationPolicy, {
+        ...coreParams,
+        projectPath: path.resolve(ws, coreParams.projectPath || '.'),
+      });
 
       // ── Live Unity log streaming ───────────────────────────────
       if (config.streamUnityLogs) {
@@ -815,7 +819,7 @@ export function createPlugin(): OrchestratorPlugin {
           await import('./model/orchestrator/services/cache/local-cache-service');
         const { cacheRoot, cacheKey } = localCacheState;
 
-        if (!generations && config.localCacheLibrary) {
+        if (!generationPolicy && config.localCacheLibrary) {
           const projectFullPath = path.join(ws, coreParams.projectPath);
           await LocalCacheService.saveEngineCache(projectFullPath, cacheRoot, cacheKey, {
             saveMode: config.cacheMode as any,

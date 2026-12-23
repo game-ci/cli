@@ -26,6 +26,10 @@ export class OrchestrateBuildOptions implements IOptions {
         type: 'boolean',
         default: false,
       })
+      .option('seedSubmodulesFrom', {
+        description: 'Seed missing exact gitlinks from an absolute local checkout before submodule update',
+        type: 'string',
+      })
       .option('captureCompilerSnapshot', {
         description: 'Capture trusted response files after a completed build into this absolute directory',
         type: 'string',

@@ -4,6 +4,7 @@ import { OrchestratorStepParameters } from '../options/orchestrator-step-paramet
 import { WorkflowInterface } from './workflow-interface';
 import { CommandHookService } from '../services/hooks/command-hook-service';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { LibraryGenerations } from '../services/cache/library-generations';
 import fs from 'node:fs';
 import Orchestrator from '../orchestrator';
@@ -58,12 +59,17 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
     }
     const localCacheState = await BuildAutomationWorkflow.restoreLocalCacheIfEnabled();
     const library = LibraryGenerations.begin(bp.libraryCachePolicy, bp);
+    // A successful log-stream/post-build process does not imply Unity succeeded.
+    // Bind the runsteps exit status to this invocation, never to a retained log.
+    const receiptId = library ? randomUUID() : '';
+    const receipt = path.join(process.cwd(), 'temp', 'job-log.txt.' + receiptId);
 
     try {
       output += await Orchestrator.Provider.runTaskInWorkflow(
         Orchestrator.buildParameters.buildGuid,
         baseImage.toString(),
-        BuildAutomationWorkflow.BuildWorkflow,
+        (library ? 'export GAME_CI_RECEIPT=' + receiptId + '\n' : '') +
+          BuildAutomationWorkflow.BuildWorkflow,
         `/${OrchestratorFolders.buildVolumeFolder}`,
         `/${OrchestratorFolders.buildVolumeFolder}/`,
         orchestratorStepState.environment,
@@ -71,10 +77,10 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
       );
       OrchestratorLogger.logWithTime('Build time');
 
-      // Save step mirrors plugin-lifecycle.ts's afterLocalBuild() handling.
-      // Only reached if runTaskInWorkflow above resolved rather than
-      // throwing, i.e. Unity actually ran to completion. Success-path
-      // behavior is unchanged by the failure-path addition below.
+      if (library) {
+        const code = fs.existsSync(receipt) ? fs.readFileSync(receipt, 'utf8').trim() : 'missing';
+        if (code !== '0') throw new Error('Unity runsteps exit status: ' + code);
+      }
       library?.publish();
       await BuildAutomationWorkflow.saveLocalCacheIfEnabled(localCacheState);
     } catch (error) {
@@ -98,6 +104,14 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
       await BuildAutomationWorkflow.saveLocalCacheOnFailureIfEnabled(localCacheState);
 
       throw error;
+    } finally {
+      if (library) {
+        try {
+          fs.rmSync(receipt, { force: true });
+        } catch {
+          OrchestratorLogger.logWarning('Unable to remove Unity exit receipt');
+        }
+      }
     }
 
     output += await ContainerHookService.RunPostBuildSteps(orchestratorStepState);
@@ -370,7 +384,7 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
       const logFilePath = path.join(process.cwd(), 'temp', 'job-log.txt');
       const logText = BuildAutomationWorkflow.readEditorLogForCacheFloor(logFilePath);
 
-      const exitCodeMatch = logText.match(/RUNSTEPS_EXIT_CODE:(-?\d+)/);
+      const exitCodeMatch = [...logText.matchAll(/RUNSTEPS_EXIT_CODE:(-?\d+)/g)].pop();
       // A failure with no recovered exit code still needs a nonzero
       // placeholder -- categorizeFailure() has an exitCode === 0 branch
       // (SUCCESS) that must never be hit here, since this is only invoked
@@ -773,7 +787,9 @@ echo "CACHE_KEY=$CACHE_KEY"`;
     mkdir -p "$ACTIVATE_LICENSE_PATH"
     mkdir -p "$GITHUB_WORKSPACE/$BUILD_PATH"
     # Pipe runsteps.sh output through log stream to capture Unity build/activation output
-    { bash "$STEPS_DIR/runsteps.sh"; echo "RUNSTEPS_EXIT_CODE:$?" >> "$LOG_FILE"; } | ${hostCli} remote-cli-log-stream --logFile "$LOG_FILE"
+    ${bp.libraryCachePolicy
+      ? '{ rc=0; bash "$STEPS_DIR/runsteps.sh" || rc=$?; echo "RUNSTEPS_EXIT_CODE:$rc" >> "$LOG_FILE"; echo "$rc" > "$LOG_FILE.$GAME_CI_RECEIPT"; }'
+      : '{ bash "$STEPS_DIR/runsteps.sh"; echo "RUNSTEPS_EXIT_CODE:$?" >> "$LOG_FILE"; }'} | ${hostCli} remote-cli-log-stream --logFile "$LOG_FILE"
     ${hostCli} remote-cli-post-build`;
     }
 

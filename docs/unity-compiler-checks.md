@@ -92,3 +92,7 @@ the manifest and copied file hashes before running the compiler. These checks
 detect damage, not malicious writers. Mount the entire store read-only for
 PR workers. Serialize captures per store and remove obsolete generations and
 abandoned staging directories during maintenance when no readers are active.
+
+Snapshot schema 2 preserves relative paths for analyzer configurations and
+source trees. Keep analyzer configurations inside the project. A changed
+configuration or a snapshot from the earlier schema requires fresh capture.

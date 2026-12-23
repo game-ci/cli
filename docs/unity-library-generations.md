@@ -41,3 +41,33 @@ When enabled, generation management supersedes the legacy local Library transfer
 ### Hydration before the Editor
 
 The optional LFS gate checks the containing repository and initialized submodules before accepting a Library hit. It requires Git LFS with `ls-files --json`. Initialize any required submodules first. Repair uses local objects or verifies size and SHA-256 of objects copied from configured donor directories, then checks out affected repositories and verifies again. Neither mode downloads missing objects. If pointers remain, the job stops so the workflow can fetch the missing content through its normal authenticated checkout step.
+
+## Avoid a second submodule download
+
+After checking out the desired superproject commit in an independent retained
+child checkout, and before its usual submodule update, optionally run
+
+```sh
+game-ci orchestrate ./child --seedSubmodulesFrom /mnt/trusted/parent
+git -C ./child submodule update --init --recursive
+```
+
+The orchestrator CLI plugin exports `seedSubmodulePins(child, parent)`. This
+standalone step inspects the child index. It fetches a missing commit locally
+only if the initialized direct parent submodule at the same path has precisely
+the requested commit checked out. It retains one replaceable local ref in each
+affected child module, without changing checkout state, remote URLs or the
+parent. It skips mismatched or missing sources and reports counts. Keep the
+usual recursive update to apply the pins and fetch anything still missing.
+
+Use independent, non-nested trusted clones with ordinary Git directories.
+Linked worktrees and paths through symlinks are unsupported. The command
+does not start a build, initialize new modules or hydrate LFS objects.
+
+## Rotation lock recovery
+
+Publication pruning and same-volume consuming restores share a per-slot
+`.rotation-lock` directory. Contention skips pruning and falls back to copies.
+A warning names the lock. If a runner dies inside the critical section, first
+stop all users of the affected slot, then remove only the abandoned empty
+lock directory.
