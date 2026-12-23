@@ -1119,10 +1119,61 @@ check_failed "and the run fails instead" "$LAST_STATUS"
 # shipped default, and has to fail if that default changes. A hostile value is
 # set on the call itself, so this is also the assertion that fails if run_step
 # ever stops clearing the knob.
-check_eq "the delay doubles per attempt" \
-  "$(UNITY_LICENSE_RETRY_DELAY_SECONDS=7 run_step bash -c 'source "$STEPS_DIR/licensing_method.sh" >/dev/null 2>&1; unity_license_retry_delay 4')" "160"
-check_eq "and the base is overridable" \
-  "$(run_step UNITY_LICENSE_RETRY_DELAY_SECONDS=1 bash -c 'source "$STEPS_DIR/licensing_method.sh" >/dev/null 2>&1; unity_license_retry_delay 3')" "4"
+# Prints the shortest and longest of 200 waits after attempt $1, for the
+# assignments in the rest of the arguments.
+delay_range() {
+  local attempt="$1"
+  shift
+  run_step "$@" bash -c 'source "$STEPS_DIR/licensing_method.sh"
+    for _ in $(seq 200); do unity_license_retry_delay "$1"; echo; done' _ "$attempt" | grep . | sort -n | sed -n '1p;$p' | paste -sd' '
+}
+
+check_range() {
+  local name="$1" actual="$2" least="$3" most="$4" low high
+  read -r low high <<< "$actual"
+  if [ "$low" -ge "$least" ] && [ "$high" -le "$most" ] && { [ "$low" -lt "$high" ] || [ "$most" -eq 0 ]; }; then
+    echo "  PASS $name"
+    PASS=$((PASS + 1))
+  else
+    echo "  FAIL $name"
+    echo "       expected waits that vary within: $least to $most"
+    echo "       actual:                          $low to $high"
+    FAIL=$((FAIL + 1))
+  fi
+}
+
+export UNITY_LICENSE_RETRY_DELAY_SECONDS=7
+check_range "the first wait is about 20s, and differs between jobs" "$(delay_range 1)" 10 30
+check_range "the next is about 40s" "$(delay_range 2)" 20 60
+check_range "and the wait stays there, so a job keeps getting its turn" "$(delay_range 11)" 20 60
+unset UNITY_LICENSE_RETRY_DELAY_SECONDS
+check_range "the base is overridable" "$(delay_range 3 UNITY_LICENSE_RETRY_DELAY_SECONDS=2)" 2 6
+check_range "and zero does not wait" "$(delay_range 3 UNITY_LICENSE_RETRY_DELAY_SECONDS=0)" 0 0
+
+echo "Refused logins"
+# A real log line: 66 of the 84 jobs of one unity-test-runner matrix had it,
+# with credentials that were fine (cli#362).
+REFUSED='No sufficient permissions while processing request "https://core.cloud.unity3d.com/api/login", HTTP error code 401
+[Licensing::Module] Error: License activation has failed'
+cat > "$WORK/unity-editor" <<'STUB'
+#!/usr/bin/env bash
+echo "EDITOR $*" >> "$ARGV_LOG"
+echo "$STUB_OUTPUT"
+exit 1
+STUB
+chmod +x "$WORK/unity-editor"
+
+refused_activation() {
+  run_step UNITY_SERIAL="F4-XXXX" UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
+    UNITY_LICENSE_RETRY_MAX_ATTEMPTS=2 UNITY_LICENSE_RETRY_DELAY_SECONDS=0 "$@" \
+    bash -c 'source "$STEPS_DIR/activate.sh"' 2>&1
+}
+: > "$ARGV_LOG"
+OUT="$(refused_activation STUB_OUTPUT="$REFUSED")"
+check_failed "a login that stays refused fails the activation" "$?"
+check_eq "after every attempt" "$(grep -c '^EDITOR' "$ARGV_LOG")" "2"
+check "and names the limit on logins" "$OUT" "::error::Unity refused the login (HTTP error code 401)"
+refute "which another failure does not" "$(refused_activation STUB_OUTPUT='License is not active')" "refused the login"
 
 echo
 if [ "$FAIL" -gt 0 ]; then

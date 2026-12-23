@@ -85,14 +85,15 @@ export class UnityOptions implements IOptions {
           found", etc. - see mac/steps/activate.sh and build.sh). Set to 1 to disable retrying - e.g. if
           a persistent license failure is being masked by retries instead of failing fast.
 
-          The wait doubles each time (20s, 40s, 80s, 160s) and can be changed with
-          UNITY_LICENSE_RETRY_DELAY_SECONDS, so the default of 5 is a window of roughly five minutes.
-          That is deliberate: this only applies to errors Unity reports as transient, a genuinely broken
+          The wait is about 20s after the first attempt and about 40s after every other, and can be
+          changed with UNITY_LICENSE_RETRY_DELAY_SECONDS, so the default of 12 is a window of roughly
+          seven minutes. Unity accepts about 10 logins a minute per account, and jobs that share one
+          need that long to all get a turn. This only applies to errors Unity reports as transient, a genuinely broken
           license still fails on the first attempt, and a brief licensing-service blip is better absorbed
           than reported as a failed build.`,
           type: 'number',
           demandOption: false,
-          default: 5,
+          default: 12,
         },
         unityLicensingMethod: {
           description: String.dedent`

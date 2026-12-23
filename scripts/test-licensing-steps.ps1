@@ -218,14 +218,32 @@ function RunRetryHelpers {
   return ($out | Out-String).Trim()
 }
 
+# Both sets have their own copy, and the waits vary, so each is sampled.
+foreach ($helpers in 'steps/resolve_unity_path.ps1', 'licensing_method.ps1') {
+  $retryHelpers = Join-Path $repoRoot "dist/platforms/windows/$helpers"
+  foreach ($case in @(
+      @{ Name = 'the first wait is about 20s, and differs between jobs'; Attempt = 1; Base = ''; Least = 10; Most = 30 },
+      @{ Name = 'the next is about 40s'; Attempt = 2; Base = ''; Least = 20; Most = 60 },
+      @{ Name = 'and the wait stays there, so a job keeps getting its turn'; Attempt = 11; Base = ''; Least = 20; Most = 60 },
+      @{ Name = 'the whole window is tunable without editing the scripts'; Attempt = 3; Base = '2'; Least = 2; Most = 6 }
+    )) {
+    Clear-LicenseEnv
+    $Env:UNITY_LICENSE_RETRY_DELAY_SECONDS = $case.Base
+    $range = (RunRetryHelpers "`$d = 1..200 | ForEach-Object { Get-UnityLicenseRetryDelay -Attempt $($case.Attempt) } | Measure-Object -Minimum -Maximum; `"`$(`$d.Minimum) `$(`$d.Maximum)`"") -split ' '
+    $within = [int]$range[0] -ge $case.Least -and [int]$range[1] -le $case.Most -and [int]$range[0] -lt [int]$range[1]
+    Check "$helpers`: $($case.Name) (saw $range)" $within $true
+  }
+}
 Clear-LicenseEnv
-Check "the first retry waits the base delay" (RunRetryHelpers 'Get-UnityLicenseRetryDelay -Attempt 1') 20
-Check "the second doubles it" (RunRetryHelpers 'Get-UnityLicenseRetryDelay -Attempt 2') 40
-Check "and the fifth is the far end of the window" (RunRetryHelpers 'Get-UnityLicenseRetryDelay -Attempt 5') 320
 
-$Env:UNITY_LICENSE_RETRY_DELAY_SECONDS = '5'
-Check "the whole window is tunable without editing the scripts" (RunRetryHelpers 'Get-UnityLicenseRetryDelay -Attempt 3') 20
-Clear-LicenseEnv
+Write-Host "Refused logins"
+foreach ($helpers in 'steps/licensing_method.ps1', 'licensing_method.ps1') {
+  $retryHelpers = Join-Path $repoRoot "dist/platforms/windows/$helpers"
+  $refused = RunRetryHelpers "Write-RefusedLoginHelp -LogText 'request `"https://core.cloud.unity3d.com/api/login`", HTTP error code 401'"
+  CheckContains "$helpers`: a refused login names the limit on logins" $refused '::error::Unity refused the login (HTTP error code 401)'
+  Check "$helpers`: another failure does not" (RunRetryHelpers "Write-RefusedLoginHelp -LogText 'License is not active'") ''
+}
+$retryHelpers = Join-Path $repoRoot 'dist/platforms/windows/steps/resolve_unity_path.ps1'
 
 $notice = RunRetryHelpers "Write-UnityLicenseRetryNotice -What 'Unity activation' -Attempt 2 -Max 5 -Delay 40"
 CheckContains "the notice is an annotation, so it reaches the Actions UI" $notice '::warning::'

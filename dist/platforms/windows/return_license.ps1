@@ -29,7 +29,7 @@ $LicensingClientPath = "$Env:UNITY_PATH\Editor\Data\Resources\Licensing\Client\U
 # attempt is exhausted, since a genuinely leaked seat needs a human to know
 # about it (nothing here can force Unity's server to release a seat it
 # thinks is still in use).
-$MaxAttempts = if ($Env:UNITY_LICENSE_RETRY_MAX_ATTEMPTS) { [int]$Env:UNITY_LICENSE_RETRY_MAX_ATTEMPTS } else { 5 }
+$MaxAttempts = if ($Env:UNITY_LICENSE_RETRY_MAX_ATTEMPTS) { [int]$Env:UNITY_LICENSE_RETRY_MAX_ATTEMPTS } else { 12 }
 # A return is not an activation. The activation/build pattern deliberately
 # accepts state/authentication messages because a new attempt can establish a
 # licence. On return, the same messages have been observed after a successful
@@ -101,7 +101,6 @@ elseif ($ReturnStrategy -eq 'floating') {
 
     if ($ReturnText -match $PermanentPattern) { break }
     if ($Attempt -lt $MaxAttempts -and $ReturnText -match $TransientPattern) {
-      # Exponential backoff - see mac/steps/activate.sh's matching comment.
       $CurrentRetryDelay = Get-UnityLicenseRetryDelay -Attempt $Attempt
       Write-UnityLicenseRetryNotice -What "Floating license return" -Attempt $Attempt -Max $MaxAttempts -Delay $CurrentRetryDelay
       Start-Sleep -Seconds $CurrentRetryDelay
@@ -179,7 +178,6 @@ elseif ($ReturnStrategy -eq 'personal') {
 
     if ($ReturnText -match $PermanentPattern) { break }
     if ($Attempt -lt $MaxAttempts -and $ReturnText -match $TransientPattern) {
-      # Exponential backoff - see mac/steps/activate.sh's matching comment.
       $CurrentRetryDelay = Get-UnityLicenseRetryDelay -Attempt $Attempt
       Write-UnityLicenseRetryNotice -What "Personal license return" -Attempt $Attempt -Max $MaxAttempts -Delay $CurrentRetryDelay
       Start-Sleep -Seconds $CurrentRetryDelay
@@ -218,7 +216,6 @@ elseif ($ReturnStrategy -eq 'serial') {
 
     if ($LogContent -match $PermanentPattern) { break }
     if ($Attempt -lt $MaxAttempts -and $LogContent -match $TransientPattern) {
-      # Exponential backoff - see mac/steps/activate.sh's matching comment.
       $CurrentRetryDelay = Get-UnityLicenseRetryDelay -Attempt $Attempt
       Write-UnityLicenseRetryNotice -What "License return" -Attempt $Attempt -Max $MaxAttempts -Delay $CurrentRetryDelay
       Start-Sleep -Seconds $CurrentRetryDelay

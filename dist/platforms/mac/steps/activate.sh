@@ -19,7 +19,7 @@ echo "Licensing method: ${LICENSING_METHOD:-<none>}"
 # UnityEnvironment.getVariables), one knob covers all activation modes since
 # they're the same underlying flakiness. --licenseRetryMaxAttempts=1
 # disables retrying.
-ACTIVATE_MAX_ATTEMPTS="${UNITY_LICENSE_RETRY_MAX_ATTEMPTS:-5}"
+ACTIVATE_MAX_ATTEMPTS="${UNITY_LICENSE_RETRY_MAX_ATTEMPTS:-12}"
 ACTIVATE_TRANSIENT_LICENSE_ERROR_PATTERN='TimeoutPolicy did not complete|Access token is unavailable|entitlement groups and 0 free entitlements|License activation has failed|No valid Unity Editor license found|License is not active'
 
 # A machine-binding mismatch is permanent, not flaky: the .ulf is cryptographically
@@ -97,11 +97,6 @@ if [[ "$LICENSING_METHOD" == "file" ]]; then
     fi
 
     if [ "$ACTIVATE_ATTEMPT" -lt "$ACTIVATE_MAX_ATTEMPTS" ] && grep -qE "$ACTIVATE_TRANSIENT_LICENSE_ERROR_PATTERN" "$ACTIVATE_LOG"; then
-      # Exponential backoff (20s, 40s, 80s, ...): a genuine Unity license-
-      # server outage can outlast a flat delay's total retry window, seen
-      # live this session on both mac and windows - doubling the wait each
-      # attempt gives meaningfully more headroom to ride one out without
-      # slowing down the common case (most retries succeed on attempt 2).
       ACTIVATE_RETRY_DELAY="$(unity_license_retry_delay "$ACTIVATE_ATTEMPT")"
       unity_license_retry_notice "Unity activation" "$ACTIVATE_ATTEMPT" "$ACTIVATE_MAX_ATTEMPTS" "$ACTIVATE_RETRY_DELAY"
       sleep "$ACTIVATE_RETRY_DELAY"
@@ -194,11 +189,6 @@ elif [[ "$LICENSING_METHOD" == "serial" ]]; then
     fi
 
     if [ "$ACTIVATE_ATTEMPT" -lt "$ACTIVATE_MAX_ATTEMPTS" ] && grep -qE "$ACTIVATE_TRANSIENT_LICENSE_ERROR_PATTERN" "$ACTIVATE_LOG"; then
-      # Exponential backoff (20s, 40s, 80s, ...): a genuine Unity license-
-      # server outage can outlast a flat delay's total retry window, seen
-      # live this session on both mac and windows - doubling the wait each
-      # attempt gives meaningfully more headroom to ride one out without
-      # slowing down the common case (most retries succeed on attempt 2).
       ACTIVATE_RETRY_DELAY="$(unity_license_retry_delay "$ACTIVATE_ATTEMPT")"
       unity_license_retry_notice "Unity activation" "$ACTIVATE_ATTEMPT" "$ACTIVATE_MAX_ATTEMPTS" "$ACTIVATE_RETRY_DELAY"
       sleep "$ACTIVATE_RETRY_DELAY"
@@ -207,6 +197,9 @@ elif [[ "$LICENSING_METHOD" == "serial" ]]; then
 
     break
   done
+  if [ "$UNITY_EXIT_CODE" -ne 0 ]; then
+    explain_refused_login "$ACTIVATE_LOG"
+  fi
   rm -f "$ACTIVATE_LOG"
 elif [[ "$LICENSING_METHOD" == "floating" ]]; then
   #

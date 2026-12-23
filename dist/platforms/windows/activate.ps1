@@ -46,7 +46,7 @@ function Get-UnityLicensingPersonalFlags {
 # Same UNITY_LICENSE_RETRY_MAX_ATTEMPTS as build.ps1's matching retry - one
 # knob covers every activation mode below since they're the same underlying
 # flakiness.
-$MaxAttempts = if ($Env:UNITY_LICENSE_RETRY_MAX_ATTEMPTS) { [int]$Env:UNITY_LICENSE_RETRY_MAX_ATTEMPTS } else { 5 }
+$MaxAttempts = if ($Env:UNITY_LICENSE_RETRY_MAX_ATTEMPTS) { [int]$Env:UNITY_LICENSE_RETRY_MAX_ATTEMPTS } else { 12 }
 $TransientPattern = 'TimeoutPolicy did not complete|Access token is unavailable|entitlement groups and 0 free entitlements|License activation has failed|No valid Unity Editor license found|License is not active'
 
 if ($LicensingMethod -eq 'file') {
@@ -84,8 +84,6 @@ if ($LicensingMethod -eq 'file') {
     $global:UNITY_EXIT_CODE = 1
 
     if ($Attempt -lt $MaxAttempts -and $ActivationText -match $TransientPattern) {
-      # Exponential backoff (20s, 40s, 80s, ...) - see mac/steps/activate.sh's
-      # matching comment.
       $CurrentRetryDelay = Get-UnityLicenseRetryDelay -Attempt $Attempt
       Write-UnityLicenseRetryNotice -What "Unity activation" -Attempt $Attempt -Max $MaxAttempts -Delay $CurrentRetryDelay
       Start-Sleep -Seconds $CurrentRetryDelay
@@ -119,7 +117,6 @@ if ($LicensingMethod -eq 'file') {
       if ($global:UNITY_EXIT_CODE -eq 0) { break }
 
       if ($Attempt -lt $MaxAttempts -and $ActivationText -match $TransientPattern) {
-        # Exponential backoff - see mac/steps/activate.sh's matching comment.
         $CurrentRetryDelay = Get-UnityLicenseRetryDelay -Attempt $Attempt
         Write-UnityLicenseRetryNotice -What "Personal activation" -Attempt $Attempt -Max $MaxAttempts -Delay $CurrentRetryDelay
         Start-Sleep -Seconds $CurrentRetryDelay
@@ -210,8 +207,6 @@ elseif ($LicensingMethod -eq 'personal') {
     if ($global:UNITY_EXIT_CODE -eq 0) { break }
 
     if ($Attempt -lt $MaxAttempts -and $ActivationText -match $TransientPattern) {
-      # Exponential backoff (20s, 40s, 80s, ...) - see mac/steps/activate.sh's
-      # matching comment.
       $CurrentRetryDelay = Get-UnityLicenseRetryDelay -Attempt $Attempt
       Write-UnityLicenseRetryNotice -What "Personal activation" -Attempt $Attempt -Max $MaxAttempts -Delay $CurrentRetryDelay
       Start-Sleep -Seconds $CurrentRetryDelay
@@ -262,8 +257,6 @@ elseif ($LicensingMethod -eq 'serial') {
     if ($global:UNITY_EXIT_CODE -eq 0) { break }
 
     if ($Attempt -lt $MaxAttempts -and $LogContent -match $TransientPattern) {
-      # Exponential backoff (20s, 40s, 80s, ...) - see mac/steps/activate.sh's
-      # matching comment.
       $CurrentRetryDelay = Get-UnityLicenseRetryDelay -Attempt $Attempt
       Write-UnityLicenseRetryNotice -What "Unity activation" -Attempt $Attempt -Max $MaxAttempts -Delay $CurrentRetryDelay
       Start-Sleep -Seconds $CurrentRetryDelay
@@ -272,6 +265,7 @@ elseif ($LicensingMethod -eq 'serial') {
 
     break
   }
+  if ($global:UNITY_EXIT_CODE -ne 0) { Write-RefusedLoginHelp -LogText $LogContent }
 }
 else {
   #

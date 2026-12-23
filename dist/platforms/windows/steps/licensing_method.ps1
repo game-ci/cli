@@ -3,6 +3,16 @@
 # live in ../licensing_method.ps1 - see runsteps.ps1's doc comment for why the
 # two sets exist.
 
+# Says why every login was refused, which Unity's own output does not. Twin of
+# explain_refused_login in ubuntu/steps/licensing_method.sh.
+function Write-RefusedLoginHelp {
+  param([string]$LogText)
+
+  if ($LogText -notmatch '/api/login", HTTP error code 401') { return }
+
+  Write-Host '::error::Unity refused the login (HTTP error code 401). If other jobs use this Unity account at the same time, they are the likely cause: Unity accepts about 10 logins a minute per account, and every activation and every return is one. Run fewer jobs at once (max-parallel), or raise --licenseRetryMaxAttempts. If this job runs alone, check UNITY_EMAIL and UNITY_PASSWORD.'
+}
+
 #
 # Floating lease ids. Twins of the functions in ubuntu/steps/licensing_method.sh:
 # a log only gets the first group of an id, as whoever has all of it may be able
