@@ -129,12 +129,9 @@ jobs:
           echo "exit=${PIPESTATUS[0]}"
 
           # Does a return succeed when it runs in the SAME container as the
-          # activation? The capability matrix runs `activate` and
-          # `return-license` as separate commands, so they get separate
-          # containers and separate machine identities, and the return always
-          # fails on a binding mismatch. A normal build sources both in one
-          # container, so it should NOT - but that was never measured, and a
-          # user reports the return failing every time in a normal build.
+          # activation? A normal build sources both in one container, so it
+          # should - but that was never measured, and a user reports the return
+          # failing every time in a normal build.
           #
           # Machine Id is printed either side, because that is the whole
           # question: if it is stable within the container and the return still

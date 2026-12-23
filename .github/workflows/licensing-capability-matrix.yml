@@ -24,12 +24,12 @@
 #      carries information about any version, in either direction.
 #
 #   3. It activated and returned as two separate `game-ci` commands, which are
-#      two separate containers with two machine identities. A machine-bound seat
-#      cannot round-trip that way - the return is refused with "Machine bindings
-#      don't match" every time - so the matrix was measuring its own harness,
-#      and the return half of the trip could never be graded. Every cell now
+#      two separate containers. Those had two machine identities for a serial
+#      that starts with F, so the return was refused with "Machine bindings
+#      don't match" every time and could never be graded. The two commands
+#      share one identity now (randomize_machine_id.sh), but every cell still
 #      runs one `game-ci test`: activate, test, return in a single container,
-#      which is also the only shape a user can run.
+#      which is the shape a build has.
 #
 # Grading lives in scripts/licensing-verdict.sh, tested on every PR against
 # captured real Unity logs, because every incident so far was a grading error
