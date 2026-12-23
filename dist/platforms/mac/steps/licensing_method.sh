@@ -34,8 +34,17 @@
 # one that was never in trouble - which is information they are entitled to.
 #
 UNITY_LICENSE_RETRY_DELAY_SECONDS_DEFAULT=20
+UNITY_LICENSE_REFUSED_LOGIN_PATTERN='/api/login", HTTP error code 401'
 
-# Seconds to wait after a failed attempt, doubling each time: 20, 40, 80, 160.
+# Seconds to wait after a failed attempt: 20, then 40 each time, half to one and
+# a half times that.
+#
+# Unity accepts about 10 logins a minute per account, and every activation and
+# every return is one, so the jobs of a large matrix mostly fail because they
+# compete for logins (game-ci/cli#362). A job that waits long misses its turn to
+# jobs that have only just started, hence the cap. Jobs that failed together
+# should not try again together, hence the spread.
+#
 # Override UNITY_LICENSE_RETRY_DELAY_SECONDS to widen or narrow the whole window
 # without editing anything here.
 #
@@ -43,12 +52,22 @@ UNITY_LICENSE_RETRY_DELAY_SECONDS_DEFAULT=20
 unity_license_retry_delay() {
   local attempt="$1"
   local base="${UNITY_LICENSE_RETRY_DELAY_SECONDS:-$UNITY_LICENSE_RETRY_DELAY_SECONDS_DEFAULT}"
-  echo $((base * (1 << (attempt - 1))))
+  local delay=$((attempt > 1 ? base * 2 : base))
+  echo $((delay / 2 + RANDOM % (delay + 1)))
 }
 
 # $1 - what failed, e.g. "Unity activation". $2 - attempt. $3 - max. $4 - delay.
 unity_license_retry_notice() {
   echo "::warning::$1 hit a known-transient Unity licensing error (attempt $2 of $3). This is normally a temporary problem at Unity's end rather than anything wrong with your project or credentials, so it will retry in $4s."
+}
+
+# Says why every login was refused, which Unity's own output does not.
+#
+# $1 - path to the log of the last activation attempt.
+explain_refused_login() {
+  grep -qE "$UNITY_LICENSE_REFUSED_LOGIN_PATTERN" "$1" || return 0
+
+  echo "::error::Unity refused the login (HTTP error code 401). If other jobs use this Unity account at the same time, they are the likely cause: Unity accepts about 10 logins a minute per account, and every activation and every return is one. Run fewer jobs at once (max-parallel), or raise --licenseRetryMaxAttempts. If this job runs alone, check UNITY_EMAIL and UNITY_PASSWORD."
 }
 
 #

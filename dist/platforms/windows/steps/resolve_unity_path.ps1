@@ -200,14 +200,23 @@ function Write-UnityOutput {
 #
 $UnityLicenseRetryDelaySecondsDefault = 20
 
-# Seconds to wait after a failed attempt, doubling each time: 20, 40, 80, 160.
+# Seconds to wait after a failed attempt: 20, then 40 each time, half to one and
+# a half times that.
+#
+# Unity accepts about 10 logins a minute per account, and every activation and
+# every return is one, so the jobs of a large matrix mostly fail because they
+# compete for logins (game-ci/cli#362). A job that waits long misses its turn to
+# jobs that have only just started, hence the cap. Jobs that failed together
+# should not try again together, hence the spread.
+#
 # Override UNITY_LICENSE_RETRY_DELAY_SECONDS to widen or narrow the whole window
 # without editing anything here.
 function Get-UnityLicenseRetryDelay {
   param([int]$Attempt)
 
   $Base = if ($Env:UNITY_LICENSE_RETRY_DELAY_SECONDS) { [int]$Env:UNITY_LICENSE_RETRY_DELAY_SECONDS } else { $UnityLicenseRetryDelaySecondsDefault }
-  return [int]($Base * [math]::Pow(2, $Attempt - 1))
+  $Delay = if ($Attempt -gt 1) { $Base * 2 } else { $Base }
+  return [int][Math]::Floor($Delay / 2) + (Get-Random -Minimum 0 -Maximum ($Delay + 1))
 }
 
 function Write-UnityLicenseRetryNotice {

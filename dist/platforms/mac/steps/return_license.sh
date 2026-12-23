@@ -24,7 +24,7 @@ RETURN_STRATEGY="$(resolve_unity_license_return_strategy)"
 # signatures and, critically, logs loudly if every attempt is exhausted, since
 # a genuinely leaked seat needs a human to know about it (nothing here can
 # force Unity's server to release a seat it thinks is still in use).
-UNITY_LICENSE_RETURN_MAX_ATTEMPTS="${UNITY_LICENSE_RETRY_MAX_ATTEMPTS:-5}"
+UNITY_LICENSE_RETURN_MAX_ATTEMPTS="${UNITY_LICENSE_RETRY_MAX_ATTEMPTS:-12}"
 # A return is not an activation.  The activation/build pattern deliberately
 # accepts state/authentication messages because a new attempt can establish a
 # licence.  On return, the same messages have been observed after a successful
@@ -129,7 +129,6 @@ elif [[ "$RETURN_STRATEGY" == "floating" ]]; then
     fi
 
     if [ "$ATTEMPT" -lt "$UNITY_LICENSE_RETURN_MAX_ATTEMPTS" ] && grep -qE "$UNITY_LICENSE_RETURN_TRANSIENT_PATTERN" "$RETURN_LOG"; then
-      # Exponential backoff - see mac/steps/activate.sh's matching comment.
       UNITY_LICENSE_RETURN_DELAY="$(unity_license_retry_delay "$ATTEMPT")"
       unity_license_retry_notice "Floating license return" "$ATTEMPT" "$UNITY_LICENSE_RETURN_MAX_ATTEMPTS" "$UNITY_LICENSE_RETURN_DELAY"
       sleep "$UNITY_LICENSE_RETURN_DELAY"
@@ -227,7 +226,6 @@ elif [[ "$RETURN_STRATEGY" == "personal" ]]; then
     fi
 
     if [ "$ATTEMPT" -lt "$UNITY_LICENSE_RETURN_MAX_ATTEMPTS" ] && grep -qE "$UNITY_LICENSE_RETURN_TRANSIENT_PATTERN" "$RETURN_LOG"; then
-      # Exponential backoff - see mac/steps/activate.sh's matching comment.
       UNITY_LICENSE_RETURN_DELAY="$(unity_license_retry_delay "$ATTEMPT")"
       unity_license_retry_notice "Personal license return" "$ATTEMPT" "$UNITY_LICENSE_RETURN_MAX_ATTEMPTS" "$UNITY_LICENSE_RETURN_DELAY"
       sleep "$UNITY_LICENSE_RETURN_DELAY"
@@ -282,7 +280,6 @@ elif [[ "$RETURN_STRATEGY" == "serial" ]]; then
     fi
 
     if [ "$ATTEMPT" -lt "$UNITY_LICENSE_RETURN_MAX_ATTEMPTS" ] && grep -qE "$UNITY_LICENSE_RETURN_TRANSIENT_PATTERN" "$RETURN_LOG"; then
-      # Exponential backoff - see mac/steps/activate.sh's matching comment.
       UNITY_LICENSE_RETURN_DELAY="$(unity_license_retry_delay "$ATTEMPT")"
       unity_license_retry_notice "License return" "$ATTEMPT" "$UNITY_LICENSE_RETURN_MAX_ATTEMPTS" "$UNITY_LICENSE_RETURN_DELAY"
       sleep "$UNITY_LICENSE_RETURN_DELAY"
