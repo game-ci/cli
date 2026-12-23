@@ -1,0 +1,202 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LibraryGenerations, type LibraryPolicy } from './library-generations';
+
+describe('Library generations on disk', () => {
+  let base: string, root: string, projectPath: string, library: string;
+  const settings = { targetPlatform: 'Android', editorVersion: '6000.7.0f1', branch: 'main' };
+  const begin = (opts: Partial<LibraryPolicy> = {}, changes = {}) =>
+    LibraryGenerations.begin(JSON.stringify({ root, scope: 'sample', ...opts }), {
+      projectPath,
+      ...settings,
+      ...changes,
+    })!;
+  function imported(value: string, store = 'DataStore') {
+    for (const folder of [store, 'Bee', 'ShaderCache']) {
+      fs.mkdirSync(path.join(library, folder), { recursive: true });
+      fs.writeFileSync(path.join(library, folder, 'item'), value);
+    }
+    for (const file of ['SourceAssetDB', 'ArtifactDB'])
+      fs.writeFileSync(path.join(library, file), value);
+  }
+  const item = () => fs.readFileSync(path.join(library, 'Bee', 'item'), 'utf8');
+  const clear = () => fs.rmSync(library, { force: true, recursive: true });
+  function entries() {
+    const version = path.join(root, 'library-v1');
+    const family = path.join(version, fs.readdirSync(version)[0]);
+    const slot = path.join(family, fs.readdirSync(family)[0]);
+    return fs.readdirSync(slot).map((name) => path.join(slot, name));
+  }
+
+  beforeEach(() => {
+    base = fs.mkdtempSync(path.join(os.tmpdir(), 'gameci-cache-test-'));
+    root = path.join(base, 'cache');
+    projectPath = path.join(base, 'project');
+    library = path.join(projectPath, 'Library');
+    fs.mkdirSync(projectPath);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+
+  it('is inert by default and rejects unsafe policies', () => {
+    expect(LibraryGenerations.begin('', {})).toBeUndefined();
+    expect(() => begin({ retain: 1 })).toThrow();
+    expect(() => begin({ root: library })).toThrow();
+    expect(() => begin({ requireWarm: true })).toThrow(/warm/);
+    expect(fs.existsSync(root)).toBe(false);
+  });
+
+  it.each(['Artifacts', 'DataStore'])(
+    'reuses %s in place, then recovers after abrupt termination',
+    (store) => {
+      const session = begin();
+      imported('good', store);
+      session.publish();
+      const cp = vi.spyOn(fs, 'cpSync');
+      begin();
+      expect(cp).not.toHaveBeenCalled();
+      imported('interrupted', store);
+      begin({ requireWarm: true });
+      expect(item()).toBe('good');
+      expect(fs.readFileSync(path.join(library, 'ShaderCache', 'item'), 'utf8')).toBe('good');
+    },
+  );
+
+  it('keeps the only seed through a cancelled rotation, then uses same-volume rename', () => {
+    let tick = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => ++tick);
+    const opts = { transfer: 'rotate' as const };
+    const first = begin(opts);
+    imported('first');
+    first.publish();
+    expect(fs.existsSync(library)).toBe(false);
+    const next = begin(opts);
+    expect(entries()).toHaveLength(1);
+    imported('next');
+    next.publish();
+    expect(entries()).toHaveLength(2);
+    const cp = vi.spyOn(fs, 'cpSync');
+    begin(opts);
+    expect(cp).not.toHaveBeenCalled();
+    expect(item()).toBe('next');
+    expect(entries()).toHaveLength(1);
+    imported('interrupted');
+    begin(opts);
+    expect(item()).toBe('first');
+  });
+
+  it('keeps older and fallback seeds untouched when a newer snapshot is damaged', () => {
+    const first = begin();
+    imported('good');
+    first.publish();
+    const second = begin();
+    imported('bad');
+    second.publish();
+    clear();
+    for (const entry of entries()) {
+      if (fs.readFileSync(path.join(entry, 'SourceAssetDB'), 'utf8') === 'bad')
+        fs.truncateSync(path.join(entry, 'ArtifactDB'));
+    }
+    begin({ requireWarm: true });
+    expect(item()).toBe('good');
+  });
+
+  it('separates platforms, editor versions and scopes but can explicitly borrow a seed', () => {
+    const first = begin();
+    imported('seed');
+    first.publish();
+    clear();
+    const requireWarm = { requireWarm: true };
+    expect(() => begin(requireWarm, { targetPlatform: 'iOS' })).toThrow();
+    expect(() => begin(requireWarm, { editorVersion: '6000.8.0f1' })).toThrow();
+    expect(() => begin({ ...requireWarm, scope: 'other' })).toThrow();
+    const other = path.join(base, 'worker');
+    const session = begin({
+      ...requireWarm,
+      scope: 'other',
+      fallbackScopes: ['sample'],
+      root: other,
+      seeds: [root],
+      readOnly: true,
+    });
+    expect(item()).toBe('seed');
+    imported('fork');
+    session.publish();
+    expect(fs.existsSync(other)).toBe(false);
+    clear();
+    begin(requireWarm);
+    expect(item()).toBe('seed');
+  });
+
+  it('prefers matching package state to branch, then falls back instead of going cold', () => {
+    const dir = path.join(projectPath, 'Packages');
+    fs.mkdirSync(dir);
+    const manifest = path.join(dir, 'manifest.json');
+    fs.writeFileSync(manifest, 'A');
+    const first = begin();
+    imported('match');
+    first.publish();
+    clear();
+    fs.writeFileSync(manifest, 'B');
+    const second = begin({}, { branch: 'pr' });
+    expect(item()).toBe('match');
+    imported('other');
+    second.publish();
+    clear();
+    fs.writeFileSync(manifest, 'A');
+    begin({ requireWarm: true }, { branch: 'pr' });
+    expect(item()).toBe('match');
+  });
+
+  it('keeps two good generations alongside a single failed-build floor', () => {
+    for (let i = 0; i < 5; i++) {
+      const session = begin();
+      imported('game' + i);
+      session.publish(i < 3 ? 'complete' : 'floor');
+      clear();
+    }
+    expect(entries()).toHaveLength(3);
+    begin();
+    expect(item()).toMatch(/^game[012]$/);
+  });
+
+  it('respects a disk reserve on both staging paths without consuming a donor', () => {
+    const first = begin();
+    imported('good');
+    first.publish();
+    clear();
+    vi.spyOn(fs, 'statfsSync').mockReturnValue({ bsize: 4096, bavail: 1 } as any);
+    expect(() => begin({ requireWarm: true, minFreeGiB: 1 })).toThrow(/warm/);
+    expect(fs.existsSync(library)).toBe(false);
+    const second = begin({ minFreeGiB: 1 });
+    imported('new');
+    second.publish();
+    expect(entries()).toHaveLength(1);
+    expect(item()).toBe('new');
+  });
+
+  it('preserves unmanaged workspace files and ignores interrupted publishes', () => {
+    const first = begin();
+    imported('stable');
+    first.publish();
+    clear();
+    const partial = path.join(path.dirname(entries()[0]), '.stage-aborted');
+    fs.mkdirSync(partial);
+    imported('unmanaged');
+    begin();
+    expect(item()).toBe('unmanaged');
+    clear();
+    const second = begin();
+    vi.spyOn(fs, 'cpSync').mockImplementation(() => {
+      throw new Error('disk full');
+    });
+    expect(() => second.publish()).not.toThrow();
+    expect(entries()).toHaveLength(2);
+    expect(item()).toBe('stable');
+  });
+});

@@ -127,6 +127,7 @@ export { IncrementalSyncService } from './model/orchestrator/services/sync';
 
 // Advanced services (lazy-loaded by unity-builder plugin interface)
 export { ChildWorkspaceService } from './model/orchestrator/services/cache/child-workspace-service';
+export { LibraryGenerations, type LibraryPolicy } from './model/orchestrator/services/cache/library-generations';
 export { LocalCacheService } from './model/orchestrator/services/cache/local-cache-service';
 export type {
   LocalCacheRestoreOptions,

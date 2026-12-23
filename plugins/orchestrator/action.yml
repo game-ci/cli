@@ -464,6 +464,10 @@ inputs:
     default: ''
 
   # ─── Local cache ───────────────────────────────────────────────────
+  libraryCachePolicy:
+    required: false
+    default: ''
+    description: 'Opt in to versioned Unity Library generations (JSON with absolute root and scope).'
   localCacheEnabled:
     required: false
     default: 'false'
@@ -897,6 +901,7 @@ runs:
         INPUT_SUBMODULEPROFILEPATH: ${{ inputs.submoduleProfilePath }}
         INPUT_SUBMODULEVARIANTPATH: ${{ inputs.submoduleVariantPath }}
         INPUT_SUBMODULETOKEN: ${{ inputs.submoduleToken }}
+        INPUT_LIBRARYCACHEPOLICY: ${{ inputs.libraryCachePolicy }}
         INPUT_LOCALCACHEENABLED: ${{ inputs.localCacheEnabled }}
         INPUT_LOCALCACHEROOT: ${{ inputs.localCacheRoot }}
         INPUT_LOCALCACHELIBRARY: ${{ inputs.localCacheLibrary }}

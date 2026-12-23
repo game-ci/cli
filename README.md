@@ -46,6 +46,12 @@ game-ci build --engine unity --projectPath ./my-project
 game-ci orchestrate --providerStrategy local-docker
 ```
 
+## Faster local Unity jobs
+
+Use [versioned Library generations](docs/unity-library-generations.md) to retain
+imports, Bee and shader caches across runs. For jobs that only validate C#,
+[run the compiler directly](docs/unity-compiler-checks.md). Both are opt-in.
+
 ## GitHub Action
 
 Use this repository directly as a GitHub Action to install the CLI on the runner and optionally run

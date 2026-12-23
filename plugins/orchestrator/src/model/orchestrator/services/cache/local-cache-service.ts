@@ -1426,7 +1426,8 @@ export class LocalCacheService {
             return { name, entryPath, isDir: false, mtimeMs: 0 };
           }
         })
-        .filter((e) => e.isDir)
+        // Generation stores own their retention, including on a shared cache root.
+        .filter((e) => e.isDir && e.name !== 'library-v1')
         .sort((a, b) => b.mtimeMs - a.mtimeMs);
 
       let removedCount = 0;

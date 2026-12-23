@@ -4,6 +4,7 @@ import { OrchestratorStepParameters } from '../options/orchestrator-step-paramet
 import { WorkflowInterface } from './workflow-interface';
 import { CommandHookService } from '../services/hooks/command-hook-service';
 import path from 'node:path';
+import { LibraryGenerations } from '../services/cache/library-generations';
 import fs from 'node:fs';
 import Orchestrator from '../orchestrator';
 import { ContainerHookService } from '../services/hooks/container-hook-service';
@@ -51,7 +52,12 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
     // in beforeLocalBuild() for the unity-builder integration surface, but
     // calls LocalCacheService directly instead of going through that surface
     // (this code path is the standalone `game-ci orchestrate` CLI command).
+    const bp = Orchestrator.buildParameters;
+    if (bp.libraryCachePolicy && !BuildAutomationWorkflow.isBareLocalProvider) {
+      throw new Error('libraryCachePolicy needs a local or local-system provider');
+    }
     const localCacheState = await BuildAutomationWorkflow.restoreLocalCacheIfEnabled();
+    const library = LibraryGenerations.begin(bp.libraryCachePolicy, bp);
 
     try {
       output += await Orchestrator.Provider.runTaskInWorkflow(
@@ -69,6 +75,7 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
       // Only reached if runTaskInWorkflow above resolved rather than
       // throwing, i.e. Unity actually ran to completion. Success-path
       // behavior is unchanged by the failure-path addition below.
+      library?.publish();
       await BuildAutomationWorkflow.saveLocalCacheIfEnabled(localCacheState);
     } catch (error) {
       // runTaskInWorkflow threw -- Unity's build/test run failed. Previously
@@ -78,6 +85,13 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
       // fine to keep. Evaluate an opt-in "cache floor" save before
       // re-throwing -- this never swallows or replaces the original
       // failure, it only banks a cache alongside it.
+      if (library && bp.localCacheSaveOnFailure) {
+        const diagnostics = BuildAutomationWorkflow.analyzeRunForCacheFloor();
+        if (diagnostics?.importCompleted && !diagnostics.crashEvidenceFound &&
+            !BuildAutomationWorkflow.isCorruptionSpecificCategory(diagnostics.failureCategory)) {
+          library.publish('floor');
+        }
+      }
       await BuildAutomationWorkflow.saveLocalCacheOnFailureIfEnabled(localCacheState);
 
       throw error;
@@ -182,7 +196,7 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
         await LocalCacheService.restoreLfsCache(workspacePath, cacheRoot, cacheKey);
       }
 
-      if (bp.localCacheLibrary) {
+      if (!bp.libraryCachePolicy && bp.localCacheLibrary) {
         const fallbackKeys = bp.localCacheFallback
           ? LocalCacheService.generateCacheKeyCandidates(
               cacheRoot,
@@ -236,7 +250,7 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
       const workspacePath = process.cwd();
       const projectFullPath = path.join(workspacePath, bp.projectPath);
 
-      if (bp.localCacheLibrary) {
+      if (!bp.libraryCachePolicy && bp.localCacheLibrary) {
         await LocalCacheService.saveEngineCache(projectFullPath, cacheRoot, cacheKey, {
           saveMode: bp.localCacheMode as any,
           skipOnLfsPointerPoisoning: true,
@@ -433,7 +447,7 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
       const workspacePath = process.cwd();
       const projectFullPath = path.join(workspacePath, bp.projectPath);
 
-      if (bp.localCacheLibrary) {
+      if (!bp.libraryCachePolicy && bp.localCacheLibrary) {
         // LocalCacheService.saveCacheFolder is the final arbiter: it enforces
         // both the unconditional corruption-specific block and the
         // import-completed requirement itself (see LocalCacheSaveOptions),

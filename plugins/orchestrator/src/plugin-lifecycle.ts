@@ -37,6 +37,7 @@
 
 import * as core from '@actions/core';
 import path from 'node:path';
+import { LibraryGenerations } from './model/orchestrator/services/cache/library-generations';
 import Orchestrator from './model/orchestrator/orchestrator';
 import { BuildReliabilityService } from './model/orchestrator/services/reliability';
 import { TestWorkflowService } from './model/orchestrator/services/test-workflow';
@@ -367,6 +368,7 @@ export function createPlugin(): OrchestratorPlugin {
 
   // State that needs to persist between beforeLocalBuild / afterLocalBuild
   let childWorkspaceConfig: any;
+  let library: LibraryGenerations | undefined;
   let localCacheState: { cacheRoot: string; cacheKey: string } | undefined;
   let unityLogTail: { stop: () => void } | undefined;
 
@@ -583,6 +585,8 @@ export function createPlugin(): OrchestratorPlugin {
       }
 
       // ── Local cache restore ────────────────────────────────────
+      const generationPolicy = getInput('libraryCachePolicy') || coreParams.libraryCachePolicy;
+      library = undefined;
       if (config.localCacheEnabled) {
         const { LocalCacheService } =
           await import('./model/orchestrator/services/cache/local-cache-service');
@@ -604,7 +608,7 @@ export function createPlugin(): OrchestratorPlugin {
         if (config.localCacheLfs) {
           await LocalCacheService.restoreLfsCache(ws, cacheRoot, cacheKey);
         }
-        if (config.localCacheLibrary) {
+        if (!generationPolicy && config.localCacheLibrary) {
           const projectFullPath = path.join(ws, coreParams.projectPath);
           const fallbackKeys = config.localCacheFallback
             ? LocalCacheService.generateCacheKeyCandidates(
@@ -624,6 +628,10 @@ export function createPlugin(): OrchestratorPlugin {
           });
         }
       }
+
+      library = LibraryGenerations.begin(generationPolicy, {
+        ...coreParams, projectPath: path.resolve(ws,coreParams.projectPath || '.'),
+      });
 
       // ── UPM offline fingerprinting ─────────────────────────────
       if (config.upmOfflineEnabled && config.localCacheEnabled && localCacheState) {
@@ -798,12 +806,15 @@ export function createPlugin(): OrchestratorPlugin {
       }
 
       // ── Local cache save ───────────────────────────────────────
+      const generations = library;
+      library = undefined;
+      if (exitCode === 0) generations?.publish();
       if (config.localCacheEnabled && localCacheState) {
         const { LocalCacheService } =
           await import('./model/orchestrator/services/cache/local-cache-service');
         const { cacheRoot, cacheKey } = localCacheState;
 
-        if (config.localCacheLibrary) {
+        if (!generations && config.localCacheLibrary) {
           const projectFullPath = path.join(ws, coreParams.projectPath);
           await LocalCacheService.saveEngineCache(projectFullPath, cacheRoot, cacheKey, {
             saveMode: config.cacheMode as any,
