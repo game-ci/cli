@@ -1,5 +1,9 @@
 name: Release CLI Binaries
 
+# cut-release.sh recognises the build it dispatched by this name. Empty for any
+# other run, which leaves GitHub's own.
+run-name: ${{ inputs.tag && format('Build {0} at {1}', inputs.tag, inputs.commit) || '' }}
+
 on:
   release:
     types: [published]
@@ -16,7 +20,39 @@ on:
           draft's binaries be built and attached before it goes live.
         required: false
 
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
 jobs:
+  # cut-release.sh publishes a release whose assets are built, attached and
+  # checked. Building those again would replace them under everyone who is
+  # downloading, with other hashes: the builds are not reproducible
+  # (game-ci/cli#364). Only a release published without them needs a build.
+  assets:
+    name: Check the published assets
+    if: github.event_name == 'release' && github.event.release.tag_name != 'edge'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      complete: ${{ steps.check.outputs.complete }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Look for missing assets
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          missing="$(scripts/release/missing-assets.sh "$TAG")"
+          if [ -z "$missing" ]; then
+            echo "$TAG has every asset; keeping them."
+            echo "complete=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "$TAG lacks:"
+            echo "$missing"
+            echo "complete=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # ref defaults to github.sha, which the `release` event already sets to the
   # correct tagged commit - explicit only so a workflow_dispatch run against a
   # draft release (see scripts/release/cut-release.sh) builds from the
@@ -24,16 +60,22 @@ jobs:
   # workflow is manually triggered.
   build:
     name: Build
-    if: github.event_name != 'release' || github.event.release.tag_name != 'edge'
+    needs: assets
+    if: >-
+      !cancelled() &&
+      (github.event_name == 'workflow_dispatch' || needs.assets.outputs.complete == 'false')
     uses: ./.github/workflows/build-cli.yml
     with:
-      ref: ${{ github.event.inputs.commit || github.sha }}
+      ref: ${{ inputs.commit || github.sha }}
       # A dispatch without a tag builds a binary that is no release.
-      release: ${{ github.event.release.tag_name || github.event.inputs.tag || 'unreleased' }}
+      release: ${{ github.event.release.tag_name || inputs.tag || 'unreleased' }}
 
   checksums:
     name: Generate checksums and upload
     needs: build
+    # Spelled out, as the default condition also fails on the skipped `assets`
+    # job of a dispatched run.
+    if: "!cancelled() && needs.build.result == 'success'"
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
@@ -48,29 +90,16 @@ jobs:
           sha256sum game-ci-* > checksums.txt
           cat checksums.txt
 
-      - name: Determine release tag
-        id: tag
-        run: |
-          if [ "${{ github.event_name }}" = "release" ]; then
-            echo "tag=${{ github.event.release.tag_name }}" >> "$GITHUB_OUTPUT"
-          elif [ -n "${{ github.event.inputs.tag }}" ]; then
-            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Upload to release
-        if: steps.tag.outputs.tag != ''
+        if: env.TAG != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd binaries
-          gh release upload "${{ steps.tag.outputs.tag }}" \
+          gh release upload "$TAG" \
             game-ci-* checksums.txt \
             --repo ${{ github.repository }} \
             --clobber
-    outputs:
-      tag: ${{ steps.tag.outputs.tag }}
 
   # Homebrew and Scoop pin an exact version + checksums per release and don't
   # auto-track GitHub releases, so without this job every release needed a
@@ -80,8 +109,10 @@ jobs:
   # tag rather than cutting a new one).
   update-package-managers:
     name: Update Homebrew tap and Scoop bucket
-    needs: checksums
-    if: github.event_name == 'release' && needs.checksums.outputs.tag != ''
+    needs: [assets, checksums]
+    if: >-
+      !cancelled() && github.event_name == 'release' &&
+      (needs.assets.outputs.complete == 'true' || needs.checksums.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout game-ci/cli
@@ -90,7 +121,6 @@ jobs:
       - name: Download checksums.txt from the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.checksums.outputs.tag }}
         run: gh release download "$TAG" --repo ${{ github.repository }} --pattern checksums.txt --output checksums.txt --clobber
 
       # TAP_BUCKET_PAT is currently the maintainer's existing broad personal
@@ -114,18 +144,12 @@ jobs:
           path: scoop-bucket
 
       - name: Update Homebrew formula
-        env:
-          TAG: ${{ needs.checksums.outputs.tag }}
         run: node scripts/release/update-homebrew-tap.mjs "$TAG" checksums.txt homebrew-tap/Formula/game-ci.rb
 
       - name: Update Scoop manifest
-        env:
-          TAG: ${{ needs.checksums.outputs.tag }}
         run: node scripts/release/update-scoop-bucket.mjs "$TAG" checksums.txt scoop-bucket/bucket/game-ci.json
 
       - name: Commit and push homebrew-tap
-        env:
-          TAG: ${{ needs.checksums.outputs.tag }}
         run: |
           cd homebrew-tap
           git config user.name "game-ci-bot"
@@ -139,8 +163,6 @@ jobs:
           git push
 
       - name: Commit and push scoop-bucket
-        env:
-          TAG: ${{ needs.checksums.outputs.tag }}
         run: |
           cd scoop-bucket
           git config user.name "game-ci-bot"
