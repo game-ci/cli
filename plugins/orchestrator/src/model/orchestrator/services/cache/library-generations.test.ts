@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -64,6 +65,53 @@ describe('Library generations on disk', () => {
       begin({ requireWarm: true });
       expect(item()).toBe('good');
       expect(fs.readFileSync(path.join(library, 'ShaderCache', 'item'), 'utf8')).toBe('good');
+    },
+  );
+
+  it.each(['snapshot', 'rotate'] as const)(
+    'preserves only identical tracked DLLs after a %s restore',
+    (transfer) => {
+      const opts = { preserveDllTimestamps: true, transfer };
+      const assets = path.join(projectPath, 'Assets', 'Plugins');
+      fs.mkdirSync(assets, { recursive: true });
+      const dll = path.join(assets, 'my plugin.dll');
+      const changed = path.join(assets, 'Changed.dll');
+      const untracked = path.join(assets, 'Ignored.dll');
+      const pointer = path.join(assets, 'Pointer.dll');
+      const older = path.join(assets, 'Older.dll');
+      const linked = path.join(assets, 'Linked.dll');
+      const old = 1600000000,
+        fresh = 1700000000;
+      for (const file of [dll, changed, pointer, older, linked]) {
+        fs.writeFileSync(
+          file,
+          file === pointer
+            ? 'version https://git-lfs.github.com/spec/v1'.padEnd(600, ' ')
+            : Buffer.alloc(1024, 4),
+        );
+        fs.utimesSync(file, old, old);
+      }
+      execFileSync('git', ['init', '-q'], { cwd: projectPath });
+      execFileSync('git', ['add', '-f', 'Assets'], { cwd: projectPath });
+      const first = begin(opts);
+      imported('valid');
+      first.publish();
+      clear();
+      fs.writeFileSync(changed, Buffer.alloc(1024, 5));
+      fs.writeFileSync(untracked, Buffer.alloc(1024, 4));
+      fs.linkSync(linked, path.join(base, 'shared.dll'));
+      for (const file of [dll, changed, untracked, pointer, linked])
+        fs.utimesSync(file, fresh, fresh);
+      fs.utimesSync(older, old - 30, old - 30);
+      begin(opts);
+      expect(fs.statSync(dll).mtimeMs).toBe(old * 1000);
+      expect(fs.statSync(older).mtimeMs).toBe((old - 30) * 1000);
+      for (const file of [changed, pointer, untracked, linked])
+        expect(fs.statSync(file).mtimeMs).toBe(fresh * 1000);
+      fs.utimesSync(dll, fresh, fresh);
+      clear();
+      begin();
+      expect(fs.statSync(dll).mtimeMs).toBe(fresh * 1000);
     },
   );
 

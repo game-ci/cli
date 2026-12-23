@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { syncDllTimestamps, type DllStamp } from './dll-timestamps';
 import { ensureHydrated, type LibraryLfsPolicy } from './library-lfs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -13,6 +14,7 @@ export interface LibraryPolicy {
   transfer?: 'snapshot' | 'rotate';
   requireWarm?: boolean;
   minFreeGiB?: number;
+  preserveDllTimestamps?: boolean;
   lfs?: LibraryLfsPolicy;
 }
 
@@ -35,6 +37,7 @@ interface Manifest {
   saved: number;
   quality: 'complete' | 'floor';
   databases: number[];
+  dlls?: DllStamp[];
 }
 
 type Candidate = { directory: string; manifest: Manifest; rank: number };
@@ -52,7 +55,9 @@ function policyFrom(text: string): LibraryPolicy {
     !path.isAbsolute(p.root) ||
     typeof p.scope !== 'string' ||
     !p.scope.trim() ||
-    ![p.readOnly, p.requireWarm].every((v) => v === undefined || typeof v === 'boolean') ||
+    ![p.readOnly, p.requireWarm, p.preserveDllTimestamps].every(
+      (v) => v === undefined || typeof v === 'boolean',
+    ) ||
     ![p.seeds, p.fallbackScopes].every(
       (v) =>
         v === undefined || (Array.isArray(v) && v.every((s) => typeof s === 'string' && s.trim())),
@@ -154,6 +159,7 @@ export class LibraryGenerations {
   private readonly branch: string;
   private readonly started = Date.now();
   private stopped = false;
+  private dlls?: DllStamp[];
 
   private constructor(
     private readonly policy: LibraryPolicy,
@@ -203,6 +209,14 @@ export class LibraryGenerations {
     if (source === 'miss' && session.policy.requireWarm) {
       throw new Error('No compatible warm Library available. Seed this scope before running.');
     }
+    if (session.policy.preserveDllTimestamps) {
+      try {
+        session.dlls = syncDllTimestamps(session.project, session.dlls);
+      } catch (error) {
+        warn(error);
+        session.dlls = undefined;
+      }
+    } else session.dlls = undefined;
     return session;
   }
 
@@ -280,6 +294,7 @@ export class LibraryGenerations {
         ) {
           // Consume the receipt before Unity starts. A killed run cannot appear clean.
           fs.unlinkSync(receipt);
+          this.dlls = m.dlls;
           return 'workspace';
         }
       }
@@ -322,6 +337,7 @@ export class LibraryGenerations {
       if (moved) {
         fs.unlinkSync(receipt);
         fs.writeFileSync(owner, '1');
+        this.dlls = head.manifest.dlls;
         return 'rotate';
       }
     }
@@ -352,6 +368,7 @@ export class LibraryGenerations {
         report(
           'generation=' + restored.id + ' scope=' + restored.scope + ' quality=' + restored.quality,
         );
+        this.dlls = restored.dlls;
         return restored.scope !== scope
           ? 'fallback-scope'
           : restored.packages !== this.packages
@@ -390,6 +407,7 @@ export class LibraryGenerations {
         saved: this.started,
         packages: fingerprint(this.project),
         databases: databases(this.library),
+        dlls: this.dlls,
       };
       fs.mkdirSync(slot, { recursive: true });
       if (!directory(slot)) throw new Error('Refusing a linked cache slot');

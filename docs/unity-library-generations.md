@@ -24,6 +24,7 @@ The orchestrator plugin exposes the same `libraryCachePolicy` input through its 
 | `readOnly` | Suppress publication and consuming moves. Use filesystem permissions to enforce this for untrusted builds. |
 | `requireWarm` | Stop on a miss before starting Unity. Omit it on initial population. |
 | `minFreeGiB` | Optional spare space to retain on the destination volume when copying. Capacity is sampled before copying and at most every 256 MiB of file data. This is a best-effort check, not an OS reservation. |
+| `preserveDllTimestamps` | Opt in to restoring older modification times on byte-identical Git-tracked DLLs after hydration. Defaults to false. |
 | `lfs` | Optional `{"mode":"verify"}` or `{"mode":"repair","donors":["/mnt/repo/.git/lfs/objects"]}`. |
 
 Use a unique trusted root for each security domain. Only consume cache entries produced by trusted jobs. A Library can contain executable code. Do not give PR code writable access to a shared trusted store or reuse its working directory for trusted jobs. Treat paths, policy, compiler inputs and workflow definitions as trusted configuration.
@@ -71,3 +72,19 @@ Publication pruning and same-volume consuming restores share a per-slot
 A warning names the lock. If a runner dies inside the critical section, first
 stop all users of the affected slot, then remove only the abandoned empty
 lock directory.
+
+## Preserve unchanged compiler references
+
+On workers where checkout or LFS repair repeatedly replaces DLLs, try
+`"preserveDllTimestamps":true` inside `libraryCachePolicy`. Each published
+generation records the tracked DLL paths under Assets and Packages, sizes,
+SHA-256 hashes and input timestamps. On the next hit, the CLI enumerates
+files from the local Git index and restores an older timestamp only on a
+matching path, size and hash. Changed files, links, pointer files and
+untracked DLLs are excluded. The option does not change Git's index or DLL
+contents. Run it in a dedicated checkout without concurrent writers.
+
+Use `trackedDlls`, `timestampsRestored` and `elapsedMs` to compare the hash
+cost with the assembly rebuilds avoided. Timestamp precision depends on the
+host filesystem. The scan covers the current repository, excluding nested
+submodule contents.
