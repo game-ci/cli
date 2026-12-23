@@ -41,6 +41,14 @@ UNITY_LICENSE_RETURN_PERMANENT_PATTERN="Machine bindings don't match"
 # entitlement rather than a file. See the personal branch below.
 UNITY_LICENSE_RETURN_NO_ULF_PATTERN='Ulf license file not found'
 
+# The licence server's answer for a lease that expired or was returned already.
+UNITY_LICENSE_RETURN_LEASE_GONE_PATTERN='License lease not found'
+
+# Read by runsteps.sh and mac/entrypoint.sh for `game-ci return-license`,
+# which fails when the return did. A build only gets the warning. Stays 0 when
+# there is nothing to return.
+RETURN_EXIT_CODE=0
+
 # Unity returns the licence and THEN exits non-zero. Measured on 2022.3.62f3,
 # same container, matching machine id:
 #
@@ -68,7 +76,10 @@ UNITY_LICENSE_RETURN_NO_ULF_PATTERN='Ulf license file not found'
 # backoff, and warned that the return had failed.
 UNITY_LICENSE_RETURN_SUCCESS_PATTERN='Successfully returned ULF license|Successfully returned floating license|Successfully returned the entitlement license|License has been returned'
 
-if [[ "$RETURN_STRATEGY" == "floating" ]]; then
+if [[ "$RETURN_STRATEGY" == "floating" && -z "${FLOATING_LICENSE:-}" ]]; then
+  echo "::warning::There is no floating license id to return. If a seat was acquired, it stays held until its lease expires."
+  RETURN_EXIT_CODE=1
+elif [[ "$RETURN_STRATEGY" == "floating" ]]; then
   #
   # Return any floating license used.
   #
@@ -78,15 +89,22 @@ if [[ "$RETURN_STRATEGY" == "floating" ]]; then
   # the server after a build, for every single mac floating-license build
   # (found while porting game-ci/unity-builder#842's Unity 6000.3+ path fix,
   # which patches this exact branch on unity-builder's side).
-  echo "Returning floating license: \"$FLOATING_LICENSE\""
+  MASKED_FLOATING_LICENSE="$(mask_floating_license "$FLOATING_LICENSE")"
+  echo "Returning floating license: \"$MASKED_FLOATING_LICENSE\""
 
   # The Frameworks -> Helpers move in Unity 6000.3+ now lives in
   # resolve_unity_path.sh, so this and activate.sh can't drift apart.
   RETURN_LOG="$(mktemp)"
   for ATTEMPT in $(seq 1 "$UNITY_LICENSE_RETURN_MAX_ATTEMPTS"); do
     "$(unity_licensing_client_path)" \
-      --return-floating "$FLOATING_LICENSE" 2>&1 | tee "$RETURN_LOG"
+      --return-floating "$FLOATING_LICENSE" 2>&1 | mask_floating_license_output | tee "$RETURN_LOG"
     RETURN_EXIT_CODE=${PIPESTATUS[0]}
+
+    if grep -qF "$UNITY_LICENSE_RETURN_LEASE_GONE_PATTERN" "$RETURN_LOG"; then
+      echo "::warning::The license server has no lease \"$MASKED_FLOATING_LICENSE\". It expired or was returned already, so it holds no seat."
+      RETURN_EXIT_CODE=0
+      break
+    fi
 
     if grep -qE "$UNITY_LICENSE_RETURN_SUCCESS_PATTERN" "$RETURN_LOG"; then
       RETURN_EXIT_CODE=0
@@ -121,7 +139,7 @@ if [[ "$RETURN_STRATEGY" == "floating" ]]; then
     break
   done
   if [ "$RETURN_EXIT_CODE" -ne 0 ]; then
-    echo "::warning::Failed to return floating license \"$FLOATING_LICENSE\" after $ATTEMPT attempt(s) - this seat may still be held by Unity's license server."
+    echo "::warning::Failed to return floating license \"$MASKED_FLOATING_LICENSE\" after $ATTEMPT attempt(s) - this seat may still be held by Unity's license server."
   fi
   rm -f "$RETURN_LOG"
 elif [[ "$RETURN_STRATEGY" == "personal" ]]; then

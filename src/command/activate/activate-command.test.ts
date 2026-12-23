@@ -4,7 +4,11 @@ import { Docker } from '../../model/index.ts';
 import { MacBuilder } from '../../model/mac-builder.ts';
 import { PlatformSetup } from '../../logic/unity/platform-setup/index.ts';
 import { PlatformValidation } from '../../logic/unity/platform-validation/platform-validation.ts';
+import { FloatingLeases } from '../../logic/unity/license/floating-leases.ts';
 import { yargs } from '../../dependencies.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 const originalDockerRun = Docker.run;
 const originalMacBuilderRun = MacBuilder.run;
@@ -51,6 +55,28 @@ describe('ActivateCommand', () => {
 
     expect(macBuilderRunMock).toHaveBeenCalled();
     expect(dockerRunMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a floating licence', { unityLicensingServer: 'http://ls:8080' }, true],
+    ['any other licence', { unitySerial: 'F4-XXXX' }, false],
+  ])('for %s, gives the activation a folder to record its lease in: %p', async (_licence, licence, expected) => {
+    const cliStoragePath = fs.mkdtempSync(path.join(os.tmpdir(), 'activate-'));
+    PlatformValidation.checkCompatibility = mock(() => {});
+    PlatformSetup.setup = mock(() => Promise.resolve());
+    const run = mock((_image: string, _options: any) => Promise.resolve());
+    Docker.run = run as any;
+    const options = { ...baseOptions, ...licence, cliStoragePath, currentWorkDir: '/work' };
+
+    try {
+      await new ActivateCommand('activate').execute(options);
+
+      const { floatingLeasesPath } = run.mock.calls[0][1];
+      expect(floatingLeasesPath).toBe(expected ? FloatingLeases.directory(options) : undefined);
+      expect(fs.existsSync(FloatingLeases.directory(options))).toBe(expected);
+    } finally {
+      fs.rmSync(cliStoragePath, { recursive: true, force: true });
+    }
   });
 
   it('does not mutate the original options object', async () => {

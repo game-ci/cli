@@ -163,18 +163,25 @@ elseif ($LicensingMethod -eq 'floating') {
   Write-Host "Adding licensing server config"
 
   & $LicensingClientPath --acquire-floating | Out-File -FilePath license.txt -Encoding UTF8 # Note: using Out-File instead of redirection
+  $global:UNITY_EXIT_CODE = $LASTEXITCODE
 
   # The client prints the lease as one line, AcquireFloatingLease state: ".."
   # with token: ".." expires at: ".." (in local time: ".."), so every quoted
   # value on a line is needed, not just its first.
-  $PARSEDFILE = Select-String -Path license.txt -Pattern '"[^"]*"' -AllMatches |
-    ForEach-Object { $_.Matches } | ForEach-Object { $_.Value -replace '"', '' }
+  $PARSEDFILE = @(Select-String -Path license.txt -Pattern '"[^"]*"' -AllMatches |
+    ForEach-Object { $_.Matches } | ForEach-Object { $_.Value -replace '"', '' })
   $global:FLOATING_LICENSE = $PARSEDFILE[1]
   $global:FLOATING_LICENSE_TIMEOUT = $PARSEDFILE[3]
 
-  Write-Host "Acquired floating license: `"$FLOATING_LICENSE`" with timeout $FLOATING_LICENSE_TIMEOUT"
-  # Store the exit code from the verify command
-  $global:UNITY_EXIT_CODE = $LASTEXITCODE
+  if ($global:UNITY_EXIT_CODE -eq 0) {
+    Write-Host "Acquired floating license: `"$(Get-MaskedFloatingLicense $global:FLOATING_LICENSE)`" with timeout $($global:FLOATING_LICENSE_TIMEOUT)"
+    if (-not (Save-FloatingLicense $global:FLOATING_LICENSE)) {
+      $global:UNITY_EXIT_CODE = 1
+      Undo-FloatingLicense -ClientPath $LicensingClientPath -Output (Get-Content license.txt | Out-String)
+    }
+  } else {
+    Undo-FloatingLicense -ClientPath $LicensingClientPath -Output (Get-Content license.txt | Out-String)
+  }
 }
 elseif ($LicensingMethod -eq 'personal') {
   #

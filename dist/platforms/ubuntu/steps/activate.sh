@@ -271,7 +271,15 @@ elif [[ "$LICENSING_METHOD" == "floating" ]]; then
   FLOATING_LICENSE=$(sed -n 2p <<< "$PARSEDFILE")
   FLOATING_LICENSE_TIMEOUT=$(sed -n 4p <<< "$PARSEDFILE")
 
-  echo "Acquired floating license: \"$FLOATING_LICENSE\" with timeout $FLOATING_LICENSE_TIMEOUT"
+  if [ "$UNITY_EXIT_CODE" -eq 0 ]; then
+    echo "Acquired floating license: \"$(mask_floating_license "$FLOATING_LICENSE")\" with timeout $FLOATING_LICENSE_TIMEOUT"
+    if ! record_floating_license; then
+      UNITY_EXIT_CODE=1
+      abandon_floating_license license.txt
+    fi
+  else
+    abandon_floating_license license.txt
+  fi
 
 elif [[ "$LICENSING_METHOD" == "personal" ]]; then
   #

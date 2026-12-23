@@ -191,12 +191,20 @@ try {
       break
     }
 
-    $ParsedFile = Select-String -Path $LicenseTextPath -Pattern '"[^"]*"' -AllMatches |
-      ForEach-Object { $_.Matches } | ForEach-Object { $_.Value -replace '"', '' }
+    $ParsedFile = @(Select-String -Path $LicenseTextPath -Pattern '"[^"]*"' -AllMatches |
+      ForEach-Object { $_.Matches } | ForEach-Object { $_.Value -replace '"', '' })
     $global:FLOATING_LICENSE = $ParsedFile[1]
     $global:FLOATING_LICENSE_TIMEOUT = $ParsedFile[3]
 
-    Write-Host "Acquired floating license: `"$($global:FLOATING_LICENSE)`" with timeout $($global:FLOATING_LICENSE_TIMEOUT)"
+    if ($global:UNITY_EXIT_CODE -eq 0) {
+      Write-Host "Acquired floating license: `"$(Get-MaskedFloatingLicense $global:FLOATING_LICENSE)`" with timeout $($global:FLOATING_LICENSE_TIMEOUT)"
+      if (-not (Save-FloatingLicense $global:FLOATING_LICENSE)) {
+        $global:UNITY_EXIT_CODE = 1
+        Undo-FloatingLicense -ClientPath $LicensingClientPath -Output $AcquireText
+      }
+    } else {
+      Undo-FloatingLicense -ClientPath $LicensingClientPath -Output $AcquireText
+    }
   } elseif ($LicensingMethod -eq 'personal') {
     #
     # PERSONAL (FREE) LICENSE MODE

@@ -46,11 +46,11 @@ return_license_once() {
 # RETURN_LICENSE_ONLY=true (used by `game-ci return-license`, see game-ci/cli's
 # ReturnLicenseCommand) is the counterpart to ACTIVATE_ONLY below: it releases
 # a seat left active by an earlier `game-ci activate` and stops. No activation,
-# no build.
+# no build. Returning is the whole job here, so it fails when that failed.
 if [ "$RETURN_LICENSE_ONLY" = "true" ]; then
   return_license_once
   rm -r "$ACTIVATE_LICENSE_PATH"
-  exit 0
+  exit "$RETURN_EXIT_CODE"
 fi
 
 if [ "$SKIP_ACTIVATION" != "true" ]; then
