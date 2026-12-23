@@ -1157,7 +1157,8 @@ delay_range() {
 check_range() {
   local name="$1" actual="$2" least="$3" most="$4" low high
   read -r low high <<< "$actual"
-  if [ "$low" -ge "$least" ] && [ "$high" -le "$most" ] && { [ "$low" -lt "$high" ] || [ "$most" -eq 0 ]; }; then
+  # 200 samples come close to both ends, so at least half the range has to show.
+  if [ "$low" -ge "$least" ] && [ "$high" -le "$most" ] && [ $(((high - low) * 2)) -ge $((most - least)) ]; then
     echo "  PASS $name"
     PASS=$((PASS + 1))
   else
@@ -1168,6 +1169,7 @@ check_range() {
   fi
 }
 
+# Set to show that run_step clears it: these three have to see the default of 20.
 export UNITY_LICENSE_RETRY_DELAY_SECONDS=7
 check_range "the first wait is about 20s, and differs between jobs" "$(delay_range 1)" 10 30
 check_range "the next is about 40s" "$(delay_range 2)" 20 60

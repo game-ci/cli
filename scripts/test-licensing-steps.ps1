@@ -230,7 +230,8 @@ foreach ($helpers in 'steps/resolve_unity_path.ps1', 'licensing_method.ps1') {
     Clear-LicenseEnv
     $Env:UNITY_LICENSE_RETRY_DELAY_SECONDS = $case.Base
     $range = (RunRetryHelpers "`$d = 1..200 | ForEach-Object { Get-UnityLicenseRetryDelay -Attempt $($case.Attempt) } | Measure-Object -Minimum -Maximum; `"`$(`$d.Minimum) `$(`$d.Maximum)`"") -split ' '
-    $within = [int]$range[0] -ge $case.Least -and [int]$range[1] -le $case.Most -and [int]$range[0] -lt [int]$range[1]
+    $within = [int]$range[0] -ge $case.Least -and [int]$range[1] -le $case.Most -and
+      ([int]$range[1] - [int]$range[0]) * 2 -ge ($case.Most - $case.Least)
     Check "$helpers`: $($case.Name) (saw $range)" $within $true
   }
 }
