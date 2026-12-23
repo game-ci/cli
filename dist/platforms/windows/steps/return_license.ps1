@@ -42,6 +42,16 @@ $PermanentPattern = "Machine bindings don't match"
 # entitlement rather than a file. See the personal branch below.
 $NoUlfPattern = 'Ulf license file not found'
 
+# The licence server's answer for a lease that expired or was returned already.
+$LeaseGonePattern = 'License lease not found'
+
+# Set when `game-ci return-license` returns what an earlier `game-ci activate`
+# acquired. Otherwise activate.ps1 set the global in this same process.
+if (-not $global:FLOATING_LICENSE) { $global:FLOATING_LICENSE = $Env:FLOATING_LICENSE }
+
+# Stays 0 when there is nothing to return.
+$ReturnExitCode = 0
+
 # Unity returns the licence and THEN exits non-zero - the seat really is
 # returned, but the exit code says failure and the log carries "Access token is
 # unavailable", which is in the transient list above. See the matching comment
@@ -56,18 +66,30 @@ $NoUlfPattern = 'Ulf license file not found'
 $SuccessPattern = 'Successfully returned ULF license|Successfully returned floating license|Successfully returned the entitlement license|License has been returned'
 
 try {
-  if ($ReturnStrategy -eq 'floating') {
+  if ($ReturnStrategy -eq 'floating' -and -not $global:FLOATING_LICENSE) {
+    Write-Host '::warning::There is no floating license id to return. If a seat was acquired, it stays held until its lease expires.'
+    $ReturnExitCode = 1
+  } elseif ($ReturnStrategy -eq 'floating') {
     #
     # Return any floating license used.
     #
-    Write-Host "Returning floating license: `"$($global:FLOATING_LICENSE)`""
+    $MaskedFloatingLicense = Get-MaskedFloatingLicense $global:FLOATING_LICENSE
+    Write-Host "Returning floating license: `"$MaskedFloatingLicense`""
     $LicensingClientPath = Get-UnityLicensingClientExePath
 
     for ($Attempt = 1; $Attempt -le $MaxAttempts; $Attempt++) {
-      $ReturnOutput = & $LicensingClientPath --return-floating $global:FLOATING_LICENSE 2>&1 | Tee-Object -Variable ReturnOutputVar
-      $ReturnOutput | Out-Host
+      # The client prints the id it returns.
+      $ReturnOutput = & $LicensingClientPath --return-floating $global:FLOATING_LICENSE 2>&1 |
+        ForEach-Object { ([string]$_).Replace($global:FLOATING_LICENSE, $MaskedFloatingLicense) }
       $ReturnExitCode = $LASTEXITCODE
-      $ReturnText = ($ReturnOutputVar | Out-String)
+      $ReturnOutput | Out-Host
+      $ReturnText = ($ReturnOutput | Out-String)
+
+      if ($ReturnText -match $LeaseGonePattern) {
+        Write-Host "::warning::The license server has no lease `"$MaskedFloatingLicense`". It expired or was returned already, so it holds no seat."
+        $ReturnExitCode = 0
+        break
+      }
 
       if ($ReturnText -match $SuccessPattern) { $ReturnExitCode = 0; break }
       if ($ReturnExitCode -eq 0) { break }
@@ -83,7 +105,7 @@ try {
       break
     }
     if ($ReturnExitCode -ne 0) {
-      Write-Host "##[warning] Failed to return floating license `"$($global:FLOATING_LICENSE)`" after $Attempt attempt(s) - this seat may still be held by Unity's license server."
+      Write-Host "##[warning] Failed to return floating license `"$MaskedFloatingLicense`" after $Attempt attempt(s) - this seat may still be held by Unity's license server."
     }
   } elseif ($ReturnStrategy -eq 'personal') {
     #
@@ -208,6 +230,11 @@ try {
   }
 } catch {
   Write-Host "Could not return license: $($_.Exception.Message)"
+  $ReturnExitCode = 1
 }
 
 Pop-Location
+
+# Read by runsteps.ps1 for `game-ci return-license`, which fails when the
+# return did. A build only gets the warning. Null means the client never ran.
+$global:UNITY_LICENSE_RETURN_EXIT_CODE = if ($null -eq $ReturnExitCode) { 1 } else { $ReturnExitCode }

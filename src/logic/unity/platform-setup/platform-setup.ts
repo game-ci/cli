@@ -1,9 +1,8 @@
 import { SetupMac } from './setup-mac.ts';
 import { SetupWindows } from './setup-windows.ts';
 import { SetupAndroid } from './setup-android.ts';
-import { fsSync as fs } from '../../../dependencies.ts';
+import { ServicesConfig } from '../license/services-config.ts';
 import type { Options } from '../../../dependencies.ts';
-import * as nodeFs from 'node:fs';
 
 /**
  * Unity-scoped platform setup entry point.
@@ -37,25 +36,7 @@ class PlatformSetup {
   }
 
   private static SetupShared(options: Options) {
-    const { cliDistPath, unityLicensingServer, unityLicensingToolset } = options;
-    const servicesConfigPath = `${cliDistPath}/unity-config/services-config.json`;
-    const servicesConfigPathTemplate = `${servicesConfigPath}.template`;
-    if (!fs.existsSync(servicesConfigPathTemplate)) {
-      log.error(`Missing services config ${servicesConfigPathTemplate}`);
-
-      return;
-    }
-
-    let servicesConfig = nodeFs.readFileSync(servicesConfigPathTemplate, 'utf-8');
-    servicesConfig = servicesConfig.replace('%URL%', unityLicensingServer);
-
-    if (unityLicensingToolset) {
-      const parsed = JSON.parse(servicesConfig);
-      parsed.toolset = unityLicensingToolset;
-      servicesConfig = JSON.stringify(parsed, undefined, 2);
-    }
-
-    nodeFs.writeFileSync(servicesConfigPath, servicesConfig);
+    ServicesConfig.write(options);
 
     SetupAndroid.setup(options);
   }

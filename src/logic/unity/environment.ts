@@ -57,6 +57,8 @@ const UnityEnvironment = {
       { name: 'ACTIVATE_ONLY', value: options.activateOnly ? 'true' : '' },
       // Counterpart to ACTIVATE_ONLY - see ReturnLicenseCommand.
       { name: 'RETURN_LICENSE_ONLY', value: options.returnLicenseOnly ? 'true' : '' },
+      // The lease ReturnLicenseCommand hands back - see FloatingLeases.
+      { name: 'FLOATING_LICENSE', value: options.floatingLease },
       { name: 'RUN_AS_HOST_USER', value: options.runAsHostUser ? 'true' : '' },
       { name: 'ENABLE_GPU', value: options.enableGpu ? 'true' : '' },
       { name: 'GIT_CONFIG_EXTENSIONS', value: options.gitConfigExtensions },

@@ -39,6 +39,12 @@ describe('MacBuilder', () => {
       expect(godotEnv.UNITY_SERIAL).toBeUndefined();
     });
 
+    it('tells the scripts where to record a floating lease, and which one to return', () => {
+      expect(buildEnv({ floatingLeasesPath: '/leases' }).FLOATING_LEASES_FILE).toBe('/leases/leases');
+      expect(buildEnv({ engine: 'unity', floatingLease: 'lease-one' }).FLOATING_LICENSE).toBe('lease-one');
+      expect('FLOATING_LEASES_FILE' in buildEnv({})).toBe(false);
+    });
+
     it('omits empty/undefined values entirely', () => {
       const env = buildEnv({ projectPath: '', buildName: undefined });
       expect('PROJECT_PATH' in env).toBe(false);

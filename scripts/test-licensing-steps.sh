@@ -104,7 +104,7 @@ run_step() {
   env -u UNITY_LICENSING_METHOD -u UNITY_SERIAL -u UNITY_LICENSE \
       -u UNITY_LICENSE_FILE -u UNITY_LICENSING_SERVER -u UNITY_EMAIL -u UNITY_PASSWORD \
       -u UNITY_LICENSE_RETRY_DELAY_SECONDS -u UNITY_LICENSE_RETRY_MAX_ATTEMPTS \
-      -u RETURN_LICENSE_ONLY -u ACTIVATE_ONLY \
+      -u RETURN_LICENSE_ONLY -u ACTIVATE_ONLY -u FLOATING_LICENSE -u FLOATING_LEASES_FILE \
       "$@"
 }
 
@@ -399,7 +399,7 @@ check "a .ulf run with UNITY_SERIAL set still issues a serial return" "$(cat "$A
 check "and it is a -returnlicense call" "$(cat "$ARGV_LOG")" "-returnlicense"
 
 : > "$ARGV_LOG"
-run_step UNITY_LICENSE="<License/>" UNITY_LICENSING_SERVER="http://ls:8080" \
+run_step UNITY_LICENSE="<License/>" UNITY_LICENSING_SERVER="http://ls:8080" FLOATING_LICENSE="lease" \
   bash -c 'source "$STEPS_DIR/return_license.sh"' > /dev/null 2>&1
 check "a run with a licensing server still issues a floating return" "$(cat "$ARGV_LOG")" "--return-floating"
 
@@ -869,6 +869,123 @@ check "ACTIVATE_ONLY activates" "$(cat "$ARGV_LOG")" "--activate-all"
 # is what `game-ci return-license` then releases.
 refute "ACTIVATE_ONLY leaves the seat held by design" "$(cat "$ARGV_LOG")" "--return-ulf"
 
+echo "Floating licences across activate and return-license"
+# `game-ci activate` and `game-ci return-license` are two processes, so the
+# lease id has to survive on disk, a failed return has to fail the command, and
+# neither may print the whole id (cli#371). Both platforms' own entry scripts
+# run here: mac's is entrypoint.sh, which hard-codes a system folder only for
+# activation, so mac activates through its step script instead.
+LEASE="e8b1afba-895d-4c54-aa50-5eadcc4d95a7"
+MASKED_LEASE='"e8b1afba***"'
+LEASES_FILE="$WORK/leases"
+
+# Answers like Unity.Licensing.Client 1.19.0 in front of a licence server that
+# knows one lease. STUB_RETURN: "refuse" fails the return, "gone" is the
+# server's answer for a lease that is no longer held.
+cat > "$WORK/floating-client" <<STUB
+#!/usr/bin/env bash
+echo "CLIENT \$*" >> "\$ARGV_LOG"
+case "\$1" in
+  --acquire-floating)
+    echo 'Trying to acquire floating license from: license.example ...'
+    if [ "\${STUB_ACQUIRE:-}" = refuse ]; then echo 'Could not download floating license.'; exit 13; fi
+    echo 'License lease state: "Created" with token: "$LEASE", next renewal time: "2026-12-22T17:39:43.0" (in local time: "2026-12-22T18:39:43.0+01:00")'
+    if [ "\${STUB_ACQUIRE:-}" = no-licence ]; then echo 'Could not download floating license.'; exit 13; fi
+    ;;
+  --return-floating)
+    echo "Trying to return floating license lease (\$2) to: license.example ..."
+    case "\${STUB_RETURN:-}" in
+      refuse) echo "Could not return floating lease \$2."; exit 21 ;;
+      gone) echo "[status: 404 | title: Can not release Floating license | detail: License lease not found for token: \$2]"; exit 21 ;;
+    esac
+    printf 'License lease returned successfully'
+    ;;
+esac
+STUB
+chmod +x "$WORK/floating-client"
+
+floating_step() {
+  run_step UNITY_LICENSING_CLIENT_PATH="$WORK/floating-client" UNITY_LICENSING_SERVER="http://ls:8080" "$@"
+}
+
+MAC_ACTION="$WORK/mac-action"
+mkdir -p "$MAC_ACTION/platforms"
+cp -r "$REPO_ROOT/dist/platforms/mac" "$MAC_ACTION/platforms/mac"
+
+floating_activate() {
+  local platform="$1"
+  shift
+  case "$platform" in
+    ubuntu) floating_step STEPS_DIR="$FAKE_STEPS" ACTIVATE_LICENSE_PATH="$(mktemp -d "$WORK/activate.XXXXXXXX")" ACTIVATE_ONLY=true "$@" bash "$FAKE_STEPS/runsteps.sh" ;;
+    mac) floating_step STEPS_DIR="$MAC_ACTION/platforms/mac/steps" ACTIVATE_LICENSE_PATH="$(mktemp -d "$WORK/activate.XXXXXXXX")" "$@" bash -c 'source "$STEPS_DIR/activate.sh"' ;;
+  esac
+}
+
+floating_return() {
+  local platform="$1"
+  shift
+  case "$platform" in
+    ubuntu) floating_step STEPS_DIR="$FAKE_STEPS" ACTIVATE_LICENSE_PATH="$(mktemp -d "$WORK/activate.XXXXXXXX")" RETURN_LICENSE_ONLY=true "$@" bash "$FAKE_STEPS/runsteps.sh" ;;
+    mac) floating_step STEPS_DIR="$MAC_ACTION/platforms/mac/steps" ACTION_FOLDER="$MAC_ACTION" RETURN_LICENSE_ONLY=true "$@" bash "$MAC_ACTION/platforms/mac/entrypoint.sh" ;;
+  esac
+}
+
+for PLATFORM in ubuntu mac; do
+  rm -f "$LEASES_FILE"
+  OUT="$(floating_activate "$PLATFORM" FLOATING_LEASES_FILE="$LEASES_FILE" 2>&1)"
+  check_eq "$PLATFORM: an activation succeeds" "$?" "0"
+  check_eq "$PLATFORM: and records its lease" "$(cat "$LEASES_FILE" 2>/dev/null)" "$LEASE"
+  check "$PLATFORM: and announces it" "$OUT" "Acquired floating license: $MASKED_LEASE with timeout"
+  refute "$PLATFORM: without the whole id" "$OUT" "$LEASE"
+
+  OUT="$(floating_activate "$PLATFORM" FLOATING_LEASES_FILE="$WORK/missing/leases" 2>&1)"
+  check "$PLATFORM: a lease that cannot be recorded is reported" "$OUT" "::warning::Could not record the floating license"
+
+  rm -f "$LEASES_FILE"
+  OUT="$(floating_activate "$PLATFORM" FLOATING_LEASES_FILE="$LEASES_FILE" STUB_ACQUIRE=refuse 2>&1)"
+  check_failed "$PLATFORM: a refused activation fails" "$?"
+  check "$PLATFORM: and says why" "$OUT" "Could not download floating license."
+  refute "$PLATFORM: and claims no lease" "$OUT" "Acquired floating license"
+  check_eq "$PLATFORM: and records none" "$(ls "$LEASES_FILE" 2>/dev/null)" ""
+
+  : > "$ARGV_LOG"
+  OUT="$(floating_activate "$PLATFORM" FLOATING_LEASES_FILE="$LEASES_FILE" STUB_ACQUIRE=no-licence 2>&1)"
+  check_failed "$PLATFORM: an activation that fails after the lease was granted fails" "$?"
+  check "$PLATFORM: and hands the lease back" "$(cat "$ARGV_LOG")" "CLIENT --return-floating $LEASE"
+  check_eq "$PLATFORM: and records none" "$(ls "$LEASES_FILE" 2>/dev/null)" ""
+  refute "$PLATFORM: without the whole id" "$OUT" "$LEASE"
+
+  : > "$ARGV_LOG"
+  OUT="$(floating_return "$PLATFORM" FLOATING_LICENSE="$LEASE" 2>&1)"
+  check_eq "$PLATFORM: return-license succeeds" "$?" "0"
+  check_eq "$PLATFORM: and returns the lease it was given" "$(cat "$ARGV_LOG")" "CLIENT --return-floating $LEASE"
+  check "$PLATFORM: and shows the client's answer to its last character" "$OUT" "License lease returned successfully"
+  refute "$PLATFORM: without the whole id" "$OUT" "$LEASE"
+
+  OUT="$(floating_return "$PLATFORM" FLOATING_LICENSE="$LEASE" STUB_RETURN=refuse 2>&1)"
+  check_failed "$PLATFORM: return-license fails when the return does" "$?"
+  check "$PLATFORM: and names the lease" "$OUT" "::warning::Failed to return floating license $MASKED_LEASE"
+  refute "$PLATFORM: without the whole id" "$OUT" "$LEASE"
+
+  OUT="$(floating_return "$PLATFORM" FLOATING_LICENSE="$LEASE" STUB_RETURN=gone 2>&1)"
+  check_eq "$PLATFORM: a lease the server no longer has needs no return" "$?" "0"
+  check "$PLATFORM: and says so" "$OUT" "::warning::The license server has no lease $MASKED_LEASE"
+
+  : > "$ARGV_LOG"
+  OUT="$(floating_return "$PLATFORM" 2>&1)"
+  check_failed "$PLATFORM: return-license fails without a lease" "$?"
+  check "$PLATFORM: and says there is none" "$OUT" "::warning::There is no floating license id to return"
+  check_eq "$PLATFORM: and asks the server nothing" "$(cat "$ARGV_LOG")" ""
+done
+
+# A good build does not fail on its clean-up.
+OUT="$(floating_step STEPS_DIR="$FAKE_STEPS" ACTIVATE_LICENSE_PATH="$(mktemp -d "$WORK/activate.XXXXXXXX")" STUB_RETURN=refuse bash "$FAKE_STEPS/runsteps.sh" 2>&1)"
+check_eq "a build whose return fails still passes" "$?" "0"
+check "and warns" "$OUT" "::warning::Failed to return floating license $MASKED_LEASE"
+
+OUT="$(run_all_steps RETURN_LICENSE_ONLY=true STUB_EXIT=1 2>&1)"
+check_failed "return-license fails for any licence it could not return" "$?"
+
 echo "Platform parity: one fact, written once per platform"
 # Each of these strings describes what Unity prints, so every platform has to
 # agree on it - and each is written out separately, in two languages, under
@@ -929,6 +1046,9 @@ pattern_parity "the return transient pattern" UNITY_LICENSE_RETURN_TRANSIENT_PAT
   dist/platforms/ubuntu/steps/return_license.sh $RETURN_SCRIPTS
 # shellcheck disable=SC2086
 pattern_parity "the nothing-held pattern" UNITY_LICENSE_RETURN_NO_ULF_PATTERN \
+  dist/platforms/ubuntu/steps/return_license.sh $RETURN_SCRIPTS
+# shellcheck disable=SC2086
+pattern_parity "the lease-gone pattern" UNITY_LICENSE_RETURN_LEASE_GONE_PATTERN \
   dist/platforms/ubuntu/steps/return_license.sh $RETURN_SCRIPTS
 # This one is the reason the check exists: it is named differently on every
 # platform, and mac is the one that would silently lose it in a rename.

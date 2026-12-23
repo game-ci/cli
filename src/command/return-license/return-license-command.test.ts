@@ -1,10 +1,15 @@
-import { describe, it, expect, mock, afterEach } from 'bun:test';
+import { describe, it, expect, mock, afterEach, beforeEach } from 'bun:test';
 import { ReturnLicenseCommand } from './return-license-command.ts';
 import { Docker } from '../../model/index.ts';
 import { MacBuilder } from '../../model/mac-builder.ts';
 import { PlatformSetup } from '../../logic/unity/platform-setup/index.ts';
 import { PlatformValidation } from '../../logic/unity/platform-validation/platform-validation.ts';
+import { FloatingLeases } from '../../logic/unity/license/floating-leases.ts';
+import { SecretRedaction } from '../../model/secret-redaction.ts';
 import { yargs } from '../../dependencies.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 const originalDockerRun = Docker.run;
 const originalMacBuilderRun = MacBuilder.run;
@@ -78,6 +83,74 @@ describe('ReturnLicenseCommand', () => {
     await command.execute(baseOptions);
 
     expect(baseOptions.returnLicenseOnly).toBeUndefined();
+  });
+
+  describe('with a licensing server', () => {
+    let cliStoragePath: string;
+    let floatingOptions: any;
+
+    const activated = (...leases: string[]) =>
+      fs.writeFileSync(path.join(FloatingLeases.prepare(floatingOptions), FloatingLeases.fileName), leases.join('\n'));
+
+    beforeEach(() => {
+      cliStoragePath = fs.mkdtempSync(path.join(os.tmpdir(), 'return-license-'));
+      floatingOptions = {
+        ...baseOptions,
+        cliStoragePath,
+        currentWorkDir: '/work',
+        unityLicensingServer: 'http://ls:8080',
+      };
+      PlatformValidation.checkCompatibility = mock(() => {});
+      PlatformSetup.setup = mock(() => Promise.resolve());
+    });
+
+    afterEach(() => {
+      SecretRedaction.reset();
+      fs.rmSync(cliStoragePath, { recursive: true, force: true });
+    });
+
+    it.each(['linux', 'darwin'])('returns the lease an earlier activate recorded (%s)', async (hostPlatform) => {
+      activated('lease-one');
+      const run = mock((_options: any) => Promise.resolve());
+      Docker.run = mock((_image: string, options: any) => run(options)) as any;
+      MacBuilder.run = run as any;
+
+      await new ReturnLicenseCommand('return-license').execute({ ...floatingOptions, hostPlatform });
+
+      expect(run.mock.calls.map(([options]) => options.floatingLease)).toEqual(['lease-one']);
+      expect(FloatingLeases.read(floatingOptions)).toEqual([]);
+    });
+
+    it('fails, and keeps the lease for another try, when the return fails', async () => {
+      activated('lease-one', 'lease-two');
+      Docker.run = mock((_image: string, { floatingLease }: any) =>
+        floatingLease === 'lease-one' ? Promise.reject(new Error('Docker run exited with code 21.')) : Promise.resolve(),
+      ) as any;
+
+      const result = new ReturnLicenseCommand('return-license').execute(floatingOptions);
+
+      await expect(result).rejects.toThrow(/1 of 2 floating license[^]*exited with code 21/);
+      expect(FloatingLeases.read(floatingOptions)).toEqual(['lease-one']);
+    });
+
+    it('fails without starting a container when no lease was recorded', async () => {
+      const dockerRunMock = mock(() => Promise.resolve());
+      Docker.run = dockerRunMock as any;
+
+      const result = new ReturnLicenseCommand('return-license').execute(floatingOptions);
+
+      await expect(result).rejects.toThrow('no `game-ci activate` recorded one');
+      expect(dockerRunMock).not.toHaveBeenCalled();
+    });
+
+    it('keeps the lease out of the log', async () => {
+      activated('lease-one');
+      Docker.run = mock(() => Promise.resolve()) as any;
+
+      await new ReturnLicenseCommand('return-license').execute(floatingOptions);
+
+      expect(SecretRedaction.redact('returning lease-one')).toBe('returning ***');
+    });
   });
 
   it('defaults targetPlatform to NoTarget, not the build-oriented default', async () => {

@@ -58,6 +58,53 @@ function Write-UnityLicenseRetryNotice {
   Write-Host "::warning::$What hit a known-transient Unity licensing error (attempt $Attempt of $Max). This is normally a temporary problem at Unity's end rather than anything wrong with your project or credentials, so it will retry in ${Delay}s."
 }
 
+#
+# Floating lease ids. Twins of the functions in ubuntu/steps/licensing_method.sh:
+# a log only gets the first group of an id, as whoever has all of it may be able
+# to hand the lease back while it is in use.
+#
+function Get-MaskedFloatingLicense {
+  param([string]$License)
+
+  if ($License.Length -gt 16) { return "$($License.Substring(0, 8))***" }
+  if ($License) { return '***' }
+  return ''
+}
+
+# Twin of abandon_floating_license: reports an acquisition that failed, and
+# hands back the lease the server may have granted before it did.
+function Undo-FloatingLicense {
+  param([string]$ClientPath, [string]$Output)
+
+  $License = $global:FLOATING_LICENSE
+  if (-not $License) {
+    Write-Host $Output
+    return
+  }
+
+  $Masked = Get-MaskedFloatingLicense $License
+  Write-Host $Output.Replace($License, $Masked)
+  Write-Host 'The server granted a lease before the activation failed; returning it.'
+  & $ClientPath --return-floating $License 2>&1 | ForEach-Object { ([string]$_).Replace($License, $Masked) } | Out-Host
+  $global:FLOATING_LICENSE = ''
+}
+
+# Keeps the lease for a later `game-ci return-license`, which has no other way
+# to know the id. The CLI sets FLOATING_LEASES_FILE only when it activates
+# without building.
+function Save-FloatingLicense {
+  param([string]$License)
+
+  if (-not $Env:FLOATING_LEASES_FILE) { return }
+
+  try {
+    if (-not $License) { throw 'the client printed no license id' }
+    Add-Content -Path $Env:FLOATING_LEASES_FILE -Value $License -Encoding ascii -ErrorAction Stop
+  } catch {
+    Write-Host "::warning::Could not record the floating license ($($_.Exception.Message)), so 'game-ci return-license' cannot return it. The seat stays held until the lease expires."
+  }
+}
+
 function Get-UnityLicensingMethod {
   if ($Env:UNITY_LICENSING_METHOD) {
     return $Env:UNITY_LICENSING_METHOD

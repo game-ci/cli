@@ -51,6 +51,62 @@ unity_license_retry_notice() {
   echo "::warning::$1 hit a known-transient Unity licensing error (attempt $2 of $3). This is normally a temporary problem at Unity's end rather than anything wrong with your project or credentials, so it will retry in $4s."
 }
 
+#
+# Floating lease ids.
+#
+# Whoever has the full id and can reach the licence server may be able to hand
+# the lease back while it is in use, and job logs of public repositories are
+# public. So a log only gets the first group, which still finds the lease on
+# the server.
+#
+
+# $1 - lease id.
+mask_floating_license() {
+  if [ "${#1}" -gt 16 ]; then
+    echo "${1:0:8}***"
+  elif [ -n "$1" ]; then
+    echo "***"
+  fi
+}
+
+# Copies stdin to stdout with FLOATING_LICENSE masked, as the licensing client
+# prints the id it returns.
+mask_floating_license_output() {
+  local line masked
+  masked="$(mask_floating_license "$FLOATING_LICENSE")"
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -z "$FLOATING_LICENSE" ] || line="${line//$FLOATING_LICENSE/$masked}"
+    printf '%s\n' "$line"
+  done
+}
+
+# Keeps the lease for a later `game-ci return-license`: that is another
+# process, and usually another container, with no other way to know the id. The
+# CLI sets FLOATING_LEASES_FILE only when it activates without building (see
+# src/logic/unity/license/floating-leases.ts).
+record_floating_license() {
+  [ -n "${FLOATING_LEASES_FILE:-}" ] || return 0
+
+  if [ -z "$FLOATING_LICENSE" ] || ! printf '%s\n' "$FLOATING_LICENSE" >> "$FLOATING_LEASES_FILE"; then
+    echo "::warning::Could not record the floating license, so 'game-ci return-license' cannot return it. The seat stays held until the lease expires."
+  fi
+}
+
+# Reports an acquisition that failed. The client can fail after the server
+# granted the lease, when it cannot download the licence itself: no later step
+# knows of that lease, so it is handed back here.
+#
+# $1 - file with the client's output.
+abandon_floating_license() {
+  mask_floating_license_output < "$1"
+
+  if [ -n "$FLOATING_LICENSE" ]; then
+    echo "The server granted a lease before the activation failed; returning it."
+    "$(unity_licensing_client_path)" --return-floating "$FLOATING_LICENSE" 2>&1 | mask_floating_license_output
+    FLOATING_LICENSE=""
+  fi
+}
+
 resolve_unity_licensing_method() {
   if [[ -n "${UNITY_LICENSING_METHOD:-}" ]]; then
     echo "$UNITY_LICENSING_METHOD"

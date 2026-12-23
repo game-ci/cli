@@ -6,6 +6,7 @@ import { CommandBase } from '../command-base.ts';
 import { UnityOptions } from '../../command-options/unity-options.ts';
 import type { YargsInstance, Options } from '../../dependencies.ts';
 import { PlatformValidation } from '../../logic/unity/platform-validation/platform-validation.ts';
+import { FloatingLeases } from '../../logic/unity/license/floating-leases.ts';
 import { ProjectOptions } from '../../command-options/project-options.ts';
 import { UnityTargetPlatform } from '../../model/unity/target-platform/unity-target-platform.ts';
 
@@ -23,6 +24,8 @@ export class ActivateCommand extends CommandBase implements CommandInterface {
   public async execute(options: Options): Promise<boolean> {
     const { hostPlatform } = options;
     const activateOptions: Options = { ...options, activateOnly: true };
+    // Where the activation leaves the lease for `game-ci return-license`.
+    if (FloatingLeases.areUsedBy(options)) activateOptions.floatingLeasesPath = FloatingLeases.prepare(options);
 
     PlatformValidation.checkCompatibility(activateOptions);
 
