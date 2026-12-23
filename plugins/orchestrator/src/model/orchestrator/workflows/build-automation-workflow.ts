@@ -87,8 +87,11 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
       // failure, it only banks a cache alongside it.
       if (library && bp.localCacheSaveOnFailure) {
         const diagnostics = BuildAutomationWorkflow.analyzeRunForCacheFloor();
-        if (diagnostics?.importCompleted && !diagnostics.crashEvidenceFound &&
-            !BuildAutomationWorkflow.isCorruptionSpecificCategory(diagnostics.failureCategory)) {
+        if (
+          diagnostics?.importCompleted &&
+          !diagnostics.crashEvidenceFound &&
+          !BuildAutomationWorkflow.isCorruptionSpecificCategory(diagnostics.failureCategory)
+        ) {
           library.publish('floor');
         }
       }

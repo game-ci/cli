@@ -97,7 +97,10 @@ describe('BuildAutomationWorkflow local cache wiring (isBareLocalProvider only)'
 
   it('uses opt-in generations in place of legacy Library only, preserving LFS caching', async () => {
     Orchestrator.buildParameters = makeBuildParameters({
-      libraryCachePolicy: 'policy', localCacheEnabled: true, localCacheLibrary: true, localCacheLfs: true,
+      libraryCachePolicy: 'policy',
+      localCacheEnabled: true,
+      localCacheLibrary: true,
+      localCacheLfs: true,
     });
     const order = stubProviderAndHooks();
     vi.spyOn(LibraryGenerations, 'begin').mockImplementation(() => {
@@ -105,7 +108,7 @@ describe('BuildAutomationWorkflow local cache wiring (isBareLocalProvider only)'
       return { publish: () => order.push('publish') } as unknown as LibraryGenerations;
     });
     await new BuildAutomationWorkflow().run(makeStepState());
-    expect(order).toEqual(['restore','runTaskInWorkflow','publish']);
+    expect(order).toEqual(['restore', 'runTaskInWorkflow', 'publish']);
     expect(LocalCacheService.restoreEngineCache).not.toHaveBeenCalled();
     expect(LocalCacheService.saveEngineCache).not.toHaveBeenCalled();
     expect(LocalCacheService.restoreLfsCache).toHaveBeenCalledOnce();

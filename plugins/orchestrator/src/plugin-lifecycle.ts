@@ -630,7 +630,8 @@ export function createPlugin(): OrchestratorPlugin {
       }
 
       library = LibraryGenerations.begin(generationPolicy, {
-        ...coreParams, projectPath: path.resolve(ws,coreParams.projectPath || '.'),
+        ...coreParams,
+        projectPath: path.resolve(ws, coreParams.projectPath || '.'),
       });
 
       // ── UPM offline fingerprinting ─────────────────────────────
