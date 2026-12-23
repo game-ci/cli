@@ -104,7 +104,7 @@ run_step() {
   env -u UNITY_LICENSING_METHOD -u UNITY_SERIAL -u UNITY_LICENSE \
       -u UNITY_LICENSE_FILE -u UNITY_LICENSING_SERVER -u UNITY_EMAIL -u UNITY_PASSWORD \
       -u UNITY_LICENSE_RETRY_DELAY_SECONDS -u UNITY_LICENSE_RETRY_MAX_ATTEMPTS \
-      -u RETURN_LICENSE_ONLY -u ACTIVATE_ONLY -u FLOATING_LICENSE -u FLOATING_LEASES_FILE \
+      -u RETURN_LICENSE_ONLY -u ACTIVATE_ONLY -u FLOATING_LICENSE -u FLOATING_LEASES_DIR \
       "$@"
 }
 
@@ -877,7 +877,7 @@ echo "Floating licences across activate and return-license"
 # activation, so mac activates through its step script instead.
 LEASE="e8b1afba-895d-4c54-aa50-5eadcc4d95a7"
 MASKED_LEASE='"e8b1afba***"'
-LEASES_FILE="$WORK/leases"
+LEASES_DIR="$WORK/leases"
 
 # Answers like Unity.Licensing.Client 1.19.0 in front of a licence server that
 # knows one lease. STUB_RETURN: "refuse" fails the return, "gone" is the
@@ -931,28 +931,32 @@ floating_return() {
 }
 
 for PLATFORM in ubuntu mac; do
-  rm -f "$LEASES_FILE"
-  OUT="$(floating_activate "$PLATFORM" FLOATING_LEASES_FILE="$LEASES_FILE" 2>&1)"
+  rm -rf "$LEASES_DIR"; mkdir "$LEASES_DIR"
+  OUT="$(floating_activate "$PLATFORM" FLOATING_LEASES_DIR="$LEASES_DIR" 2>&1)"
   check_eq "$PLATFORM: an activation succeeds" "$?" "0"
-  check_eq "$PLATFORM: and records its lease" "$(cat "$LEASES_FILE" 2>/dev/null)" "$LEASE"
+  check_eq "$PLATFORM: and records its lease" "$(ls "$LEASES_DIR")" "$LEASE"
   check "$PLATFORM: and announces it" "$OUT" "Acquired floating license: $MASKED_LEASE with timeout"
   refute "$PLATFORM: without the whole id" "$OUT" "$LEASE"
 
-  OUT="$(floating_activate "$PLATFORM" FLOATING_LEASES_FILE="$WORK/missing/leases" 2>&1)"
-  check "$PLATFORM: a lease that cannot be recorded is reported" "$OUT" "::warning::Could not record the floating license"
+  : > "$ARGV_LOG"
+  OUT="$(floating_activate "$PLATFORM" FLOATING_LEASES_DIR="$WORK/missing" 2>&1)"
+  check_failed "$PLATFORM: an activation that cannot record its lease fails" "$?"
+  check "$PLATFORM: and says why" "$OUT" "::error::Could not record the floating license"
+  check "$PLATFORM: and hands the lease back" "$(cat "$ARGV_LOG")" "CLIENT --return-floating $LEASE"
+  refute "$PLATFORM: without the whole id" "$OUT" "$LEASE"
 
-  rm -f "$LEASES_FILE"
-  OUT="$(floating_activate "$PLATFORM" FLOATING_LEASES_FILE="$LEASES_FILE" STUB_ACQUIRE=refuse 2>&1)"
+  rm -rf "$LEASES_DIR"; mkdir "$LEASES_DIR"
+  OUT="$(floating_activate "$PLATFORM" FLOATING_LEASES_DIR="$LEASES_DIR" STUB_ACQUIRE=refuse 2>&1)"
   check_failed "$PLATFORM: a refused activation fails" "$?"
   check "$PLATFORM: and says why" "$OUT" "Could not download floating license."
   refute "$PLATFORM: and claims no lease" "$OUT" "Acquired floating license"
-  check_eq "$PLATFORM: and records none" "$(ls "$LEASES_FILE" 2>/dev/null)" ""
+  check_eq "$PLATFORM: and records none" "$(ls "$LEASES_DIR")" ""
 
   : > "$ARGV_LOG"
-  OUT="$(floating_activate "$PLATFORM" FLOATING_LEASES_FILE="$LEASES_FILE" STUB_ACQUIRE=no-licence 2>&1)"
+  OUT="$(floating_activate "$PLATFORM" FLOATING_LEASES_DIR="$LEASES_DIR" STUB_ACQUIRE=no-licence 2>&1)"
   check_failed "$PLATFORM: an activation that fails after the lease was granted fails" "$?"
   check "$PLATFORM: and hands the lease back" "$(cat "$ARGV_LOG")" "CLIENT --return-floating $LEASE"
-  check_eq "$PLATFORM: and records none" "$(ls "$LEASES_FILE" 2>/dev/null)" ""
+  check_eq "$PLATFORM: and records none" "$(ls "$LEASES_DIR")" ""
   refute "$PLATFORM: without the whole id" "$OUT" "$LEASE"
 
   : > "$ARGV_LOG"

@@ -591,8 +591,8 @@ describe("Docker", () => {
     });
 
     it.each([
-      ["linux", "/leases:/floating-leases:z", "FLOATING_LEASES_FILE=/floating-leases/leases"],
-      ["windows", '"/leases":"c:/floating-leases"', "FLOATING_LEASES_FILE=c:/floating-leases/leases"],
+      ["linux", "/leases:/floating-leases:z", "FLOATING_LEASES_DIR=/floating-leases"],
+      ["windows", '"/leases":"c:/floating-leases"', "FLOATING_LEASES_DIR=c:/floating-leases"],
     ])("lets an activation record its lease (%s)", (hostOS, mount, variable) => {
       const command = commandFor(hostOS, { activateOnly: true, floatingLeasesPath: "/leases" });
 

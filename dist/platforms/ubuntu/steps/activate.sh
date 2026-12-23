@@ -273,7 +273,10 @@ elif [[ "$LICENSING_METHOD" == "floating" ]]; then
 
   if [ "$UNITY_EXIT_CODE" -eq 0 ]; then
     echo "Acquired floating license: \"$(mask_floating_license "$FLOATING_LICENSE")\" with timeout $FLOATING_LICENSE_TIMEOUT"
-    record_floating_license
+    if ! record_floating_license; then
+      UNITY_EXIT_CODE=1
+      abandon_floating_license license.txt
+    fi
   else
     abandon_floating_license license.txt
   fi

@@ -220,20 +220,27 @@ elif [[ "$LICENSING_METHOD" == "floating" ]]; then
 
   # The Frameworks -> Helpers move in Unity 6000.3+ now lives in
   # resolve_unity_path.sh, so the acquire and return calls can't drift apart.
-  "$(unity_licensing_client_path)" --acquire-floating > license.txt
+  # A file of its own: runs that share an install share ACTIVATE_LICENSE_PATH,
+  # and would read each other's lease.
+  ACQUIRE_LOG="$(mktemp)"
+  "$(unity_licensing_client_path)" --acquire-floating > "$ACQUIRE_LOG"
   UNITY_EXIT_CODE=$?
 
-  PARSEDFILE=$(grep -oE '\"[^"]*\"' < license.txt | tr -d '"')
+  PARSEDFILE=$(grep -oE '\"[^"]*\"' < "$ACQUIRE_LOG" | tr -d '"')
   export FLOATING_LICENSE
   FLOATING_LICENSE=$(sed -n 2p <<< "$PARSEDFILE")
   FLOATING_LICENSE_TIMEOUT=$(sed -n 4p <<< "$PARSEDFILE")
 
   if [ $UNITY_EXIT_CODE -eq 0 ]; then
     echo "Acquired floating license: \"$(mask_floating_license "$FLOATING_LICENSE")\" with timeout $FLOATING_LICENSE_TIMEOUT"
-    record_floating_license
+    if ! record_floating_license; then
+      UNITY_EXIT_CODE=1
+      abandon_floating_license "$ACQUIRE_LOG"
+    fi
   else
-    abandon_floating_license license.txt
+    abandon_floating_license "$ACQUIRE_LOG"
   fi
+  rm -f "$ACQUIRE_LOG"
 elif [[ "$LICENSING_METHOD" == "personal" ]]; then
   #
   # PERSONAL (FREE) LICENSE MODE

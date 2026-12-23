@@ -1,6 +1,4 @@
-import { path } from '../dependencies.ts';
 import type { Options } from '../dependencies.ts';
-import { FloatingLeases } from '../logic/unity/license/floating-leases.ts';
 import { System } from './system/system.ts';
 import { UnityBuildValidation } from './unity/build-validation/unity-build-validation.ts';
 import { ImageEnvironmentFactory } from './image-environment-factory.ts';
@@ -28,7 +26,7 @@ class MacBuilder {
     // needs the real host values since there's no container remapping.
     if (currentWorkDir) env.GITHUB_WORKSPACE = currentWorkDir;
     if (cliDistPath) env.ACTION_FOLDER = cliDistPath;
-    if (floatingLeasesPath) env.FLOATING_LEASES_FILE = path.join(floatingLeasesPath, FloatingLeases.fileName);
+    if (floatingLeasesPath) env.FLOATING_LEASES_DIR = floatingLeasesPath;
     return env;
   }
 

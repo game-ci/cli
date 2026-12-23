@@ -89,19 +89,22 @@ function Undo-FloatingLicense {
   $global:FLOATING_LICENSE = ''
 }
 
-# Keeps the lease for a later `game-ci return-license`, which has no other way
-# to know the id. The CLI sets FLOATING_LEASES_FILE only when it activates
-# without building.
+# Twin of record_floating_license: keeps the lease for a later `game-ci
+# return-license`, as an empty file named after its id. The CLI sets
+# FLOATING_LEASES_DIR only when it activates without building. Returns whether
+# the lease is safe to leave active.
 function Save-FloatingLicense {
   param([string]$License)
 
-  if (-not $Env:FLOATING_LEASES_FILE) { return }
+  if (-not $Env:FLOATING_LEASES_DIR) { return $true }
 
   try {
     if (-not $License) { throw 'the client printed no license id' }
-    Add-Content -Path $Env:FLOATING_LEASES_FILE -Value $License -Encoding ascii -ErrorAction Stop
+    [IO.File]::WriteAllText((Join-Path $Env:FLOATING_LEASES_DIR $License), '')
+    return $true
   } catch {
-    Write-Host "::warning::Could not record the floating license ($($_.Exception.Message)), so 'game-ci return-license' cannot return it. The seat stays held until the lease expires."
+    Write-Host "::error::Could not record the floating license, so 'game-ci return-license' would not be able to return it."
+    return $false
   }
 }
 

@@ -4,29 +4,17 @@ import type { Options } from '../../../dependencies.ts';
 import { UnityLicensingMethod } from '../../../model/unity/license/unity-licensing-method.ts';
 import { resolveLicensingMethod } from './licensing-method.ts';
 
-const FILE_NAME = 'leases';
-
-const read = (options: Options): string[] => {
-  const file = path.join(FloatingLeases.directory(options), FILE_NAME);
-  if (!fs.existsSync(file)) return [];
-
-  const lines = fs.readFileSync(file, 'utf-8').split(/\r?\n/);
-
-  return [...new Set(lines.map((line) => line.trim()).filter(Boolean))];
-};
-
 /**
  * The floating licences `game-ci activate` acquired and left active, for
  * `game-ci return-license` to hand back. The two are separate processes, and a
  * lease can only be returned by its id, which the licence server gives out once.
  *
- * activate.{sh,ps1} appends the id to the file (record_floating_license), one
- * per line. Records are kept per working directory and licence server, so jobs
- * that share a machine only return their own.
+ * activate.{sh,ps1} records each lease as an empty file named after its id
+ * (record_floating_license), so recording one and forgetting another never
+ * touch the same file. Records are kept per working directory and licence
+ * server, so jobs that share a machine only return their own.
  */
 export const FloatingLeases = {
-  fileName: FILE_NAME,
-
   /**
    * Whether these options hand back a floating licence: chosen explicitly, or
    * as the return step resolves `auto` whenever a licence server is set (see
@@ -52,15 +40,14 @@ export const FloatingLeases = {
     return directory;
   },
 
-  read,
-
-  /** Drops a lease that was returned, and keeps the others for another try. */
-  forget: (options: Options, lease: string): void => {
+  read: (options: Options): string[] => {
     const directory = FloatingLeases.directory(options);
-    const remaining = read(options).filter((candidate) => candidate !== lease);
 
-    // Removed first: a container that ran as root owns the file, but not the folder.
-    fs.rmSync(path.join(directory, FILE_NAME), { force: true });
-    if (remaining.length > 0) fs.writeFileSync(path.join(directory, FILE_NAME), `${remaining.join('\n')}\n`);
+    return fs.existsSync(directory) ? fs.readdirSync(directory).sort() : [];
+  },
+
+  /** Drops a lease that was returned. */
+  forget: (options: Options, lease: string): void => {
+    fs.rmSync(path.join(FloatingLeases.directory(options), lease), { force: true });
   },
 } as const;

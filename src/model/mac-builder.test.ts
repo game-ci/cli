@@ -40,9 +40,9 @@ describe('MacBuilder', () => {
     });
 
     it('tells the scripts where to record a floating lease, and which one to return', () => {
-      expect(buildEnv({ floatingLeasesPath: '/leases' }).FLOATING_LEASES_FILE).toBe('/leases/leases');
+      expect(buildEnv({ floatingLeasesPath: '/leases' }).FLOATING_LEASES_DIR).toBe('/leases');
       expect(buildEnv({ engine: 'unity', floatingLease: 'lease-one' }).FLOATING_LICENSE).toBe('lease-one');
-      expect('FLOATING_LEASES_FILE' in buildEnv({})).toBe(false);
+      expect('FLOATING_LEASES_DIR' in buildEnv({})).toBe(false);
     });
 
     it('omits empty/undefined values entirely', () => {

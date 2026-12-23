@@ -5,7 +5,6 @@ import { System } from "./system/system.ts";
 import { UnityBuildValidation } from "./unity/build-validation/unity-build-validation.ts";
 import { UnityBatchmodeFailure } from "./unity/unity-batchmode-failure.ts";
 import { UnityEnvironment } from "../logic/unity/environment.ts";
-import { FloatingLeases } from "../logic/unity/license/floating-leases.ts";
 import { ServicesConfig } from "../logic/unity/license/services-config.ts";
 import { SecretRedaction } from "./secret-redaction.ts";
 import { logLinuxRunnerResources } from "./linux-runner-resources.ts";
@@ -349,7 +348,7 @@ class Docker {
       isUnityDefaultFlow ? `--volume "${cliDistPath}/platforms/ubuntu/entrypoint.sh:/entrypoint.sh:z"` : "",
       isUnityDefaultFlow ? `--volume "${ServicesConfig.directory(options)}:/usr/share/unity3d/config:z"` : "",
       floatingLeasesPath ? `--volume "${floatingLeasesPath}:/floating-leases:z"` : "",
-      floatingLeasesPath ? `--env FLOATING_LEASES_FILE=/floating-leases/${FloatingLeases.fileName}` : "",
+      floatingLeasesPath ? "--env FLOATING_LEASES_DIR=/floating-leases" : "",
       // --testPlatforms=standalone copies these Editor/Player helper scripts
       // into the project before building the standalone test player. Without
       // this mount, test.sh's `cp -R "/UnityTestRunnerAction/Assets/..."`
@@ -463,7 +462,7 @@ class Docker {
       isUnityDefaultFlow ? `  --volume="${cliDistPath}/BlankProject":"c:/BlankProject" \`` : "",
       isUnityDefaultFlow ? `  --volume="${ServicesConfig.directory(options)}":"c:/ProgramData/Unity/config" \`` : "",
       floatingLeasesPath ? `  --volume="${floatingLeasesPath}":"c:/floating-leases" \`` : "",
-      floatingLeasesPath ? `  --env FLOATING_LEASES_FILE=c:/floating-leases/${FloatingLeases.fileName} \`` : "",
+      floatingLeasesPath ? "  --env FLOATING_LEASES_DIR=c:/floating-leases `" : "",
       // Windows counterpart of getLinuxCommand's own
       // /UnityTestRunnerAction mount - see the comment there. Consumed by
       // platforms/windows/steps/test.ps1's $TestRunnerActionDir fallback.
