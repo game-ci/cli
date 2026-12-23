@@ -6,10 +6,9 @@
 # got two containers and two machine identities, and the return was refused
 # every time - as it must be, because the licence is bound to the machine that
 # took it. The matrix graded this "unmeasurable", which is right, but the reason
-# is worth keeping visible: activating and returning as separate commands cannot
-# round-trip a serial (or any machine-bound) seat at all. A real build does both
-# in one container, so a cell shaped like this measures the harness, not the
-# product. That is why the matrix's cells now run a single `game-ci test`.
+# is worth keeping visible: a machine-bound seat only round-trips between
+# containers that have the same machine ID, which these two commands did not have
+# at the time (see dist/platforms/ubuntu/steps/randomize_machine_id.sh).
 [Licensing::Module] Successfully connected to LicensingClient on channel: "LicenseClient-root"
 Returning serial license
 [Licensing::Module] Error: Access token is unavailable; failed to update
