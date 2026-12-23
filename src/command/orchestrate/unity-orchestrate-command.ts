@@ -1,9 +1,9 @@
-import { CommandInterface } from '../command-interface.ts';
-import type { YargsArguments, YargsInstance } from '../../dependencies.ts';
-import { CommandBase } from '../command-base.ts';
-import { RemoteOptions } from '../../command-options/remote-options.ts';
-import { ProjectOptions } from '../../command-options/project-options.ts';
-import { OrchestrateBuildOptions } from '../../command-options/orchestrate-build-options.ts';
+import { CommandInterface } from "../command-interface.ts";
+import type { YargsArguments, YargsInstance } from "../../dependencies.ts";
+import { CommandBase } from "../command-base.ts";
+import { RemoteOptions } from "../../command-options/remote-options.ts";
+import { ProjectOptions } from "../../command-options/project-options.ts";
+import { OrchestrateBuildOptions } from "../../command-options/orchestrate-build-options.ts";
 
 /**
  * Provider-backed orchestration command.
@@ -20,13 +20,30 @@ import { OrchestrateBuildOptions } from '../../command-options/orchestrate-build
  */
 export class UnityOrchestrateCommand extends CommandBase implements CommandInterface {
   public async execute(options: YargsArguments): Promise<boolean> {
-    const { Orchestrator, ImageTag, createBuildParametersFromCliOptions, checkUnityAssemblies } = await import(
-      '@game-ci/orchestrator/cli-plugin'
-    );
+    const {
+      Orchestrator,
+      ImageTag,
+      createBuildParametersFromCliOptions,
+      checkUnityAssemblies,
+      captureUnityCompilerSnapshot,
+    } = await import("@game-ci/orchestrator/cli-plugin");
+    if (options.captureCompilerSnapshot) {
+      if (options.compileOnly || options.compilerSnapshot)
+        throw new Error("Capture and replay require separate invocations");
+      const generation = captureUnityCompilerSnapshot(
+        String(options.projectPath || "."),
+        String(options.captureCompilerSnapshot),
+        (options.compileResponse as string[]) || [],
+      );
+      log.info("Captured compiler snapshot " + generation);
+      return true;
+    }
+    if (options.compilerSnapshot && !options.compileOnly) throw new Error("--compilerSnapshot requires --compileOnly");
     if (options.compileOnly === true) {
       return checkUnityAssemblies({
-        projectPath: String(options.projectPath || '.'),
-        compilerPath: String(options.compilerPath || ''),
+        projectPath: String(options.projectPath || "."),
+        compilerPath: String(options.compilerPath || ""),
+        snapshot: options.compilerSnapshot ? String(options.compilerSnapshot) : undefined,
         responses: (options.compileResponse as string[]) || [],
       });
     }
@@ -39,8 +56,8 @@ export class UnityOrchestrateCommand extends CommandBase implements CommandInter
     const result = await Orchestrator.run(buildParameters, baseImage.toString());
 
     log.info(
-      `Orchestrated job ${result?.BuildFinished ? 'finished' : 'did not finish'} ` +
-        `(succeeded: ${Boolean(result?.BuildSucceeded)}): ${result?.BuildResults ?? ''}`,
+      `Orchestrated job ${result?.BuildFinished ? "finished" : "did not finish"} ` +
+        `(succeeded: ${Boolean(result?.BuildSucceeded)}): ${result?.BuildResults ?? ""}`,
     );
 
     return Boolean(result?.BuildSucceeded);

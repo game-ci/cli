@@ -102,6 +102,8 @@ describe('UnityOrchestrateCommand', () => {
 
       for (const name of [
         'compileOnly',
+        'captureCompilerSnapshot',
+        'compilerSnapshot',
         'compilerPath',
         'compileResponse',
         'targetPlatform',

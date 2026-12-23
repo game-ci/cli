@@ -1,3 +1,4 @@
+import { materializeCompilerSnapshot } from './compiler-snapshot';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,7 +7,8 @@ import path from 'node:path';
 export interface CompilerCheck {
   projectPath: string;
   compilerPath: string;
-  responses: string[];
+  responses?: string[];
+  snapshot?: string;
 }
 
 function resolveKey(root: string, file: string): string {
@@ -62,14 +64,21 @@ function invoke(root: string, compiler: string, response: string): Promise<boole
 
 /** Replay trusted compiler inputs locally without opening Unity or publishing a build. */
 export async function checkUnityAssemblies(check: CompilerCheck): Promise<boolean> {
-  if (!check.compilerPath || !check.responses?.length) {
-    throw new Error('--compileOnly requires --compilerPath and at least one --compileResponse');
+  if (!check.compilerPath || (!check.snapshot && !check.responses?.length)) {
+    throw new Error(
+      '--compileOnly requires --compilerPath and --compileResponse or --compilerSnapshot',
+    );
   }
   const root = path.resolve(check.projectPath);
   const compiler = path.resolve(root, check.compilerPath);
   const scratch = mkdtempSync(path.join(tmpdir(), 'game-ci-compile-'));
   try {
-    const assemblies = check.responses.map((file) => readAssembly(root, file, scratch));
+    if (check.snapshot && check.responses?.length)
+      throw new Error('Specify responses or a compiler snapshot, not both');
+    const responses = check.snapshot
+      ? materializeCompilerSnapshot(root, check.snapshot, scratch)
+      : check.responses!;
+    const assemblies = responses.map((file) => readAssembly(root, file, scratch));
     const producers = new Map<string, string>();
     const names = new Set<string>();
     for (const { outputs } of assemblies) {

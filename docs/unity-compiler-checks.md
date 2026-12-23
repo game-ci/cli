@@ -51,3 +51,44 @@ The same service is exported as `checkUnityAssemblies` from
 `@game-ci/orchestrator/cli-plugin`. Pass `projectPath`, `compilerPath` and
 `responses` in one object. A compiler error returns false and invalid inputs
 raise an exception.
+## Capture and replay a trusted snapshot
+
+After a successful Unity build, while the original outputs and Bee files are
+still present, run a separate trusted capture step. Choose a store outside
+the checkout unique to the target, Editor version, compiler and profile. A
+rotating Library moves at publication, so use snapshot transfer or capture
+before the directory moves.
+
+```sh
+game-ci orchestrate ./game --captureCompilerSnapshot /mnt/trusted/client-linux \
+  --compileResponse Library/Bee/artifacts/example.dag/Core.rsp \
+                    Library/Bee/artifacts/example.dag/Gameplay.rsp
+
+game-ci orchestrate ./game --compileOnly \
+  --compilerPath /opt/dotnet/sdk/10.0.116/Roslyn/bincore/csc.dll \
+  --compilerSnapshot /mnt/trusted/client-linux
+```
+
+The plugin exports `captureUnityCompilerSnapshot(projectPath, directory, responses)`
+and `checkUnityAssemblies({projectPath, compilerPath, snapshot})`. Capture
+and replay do not start a provider or Editor. Capture verifies the selected
+output files exist, not whether your build passed. Gate capture on that job's
+success. Supply responses in dependency order. Keep compiler versions and
+defines consistent and start a new store when changing build options.
+
+Capture copies generated Library sources, referenced DLLs, analyzers,
+analyzer configs, rulesets and additional files named by supported single-path
+switches, up to 1 GiB of unique input paths. It records ordinary sources
+relative to the checkout. Replay reads those sources from the current job.
+The checks compare source membership and assembly configuration beneath Assets
+and Packages, the package manifests and ProjectVersion.txt. Linked trees are
+unsupported. Use the full build when the graph changes or a custom compiler
+option, external generator, local package or analyzer dependency cannot be
+reproduced from this snapshot.
+
+Snapshots use immutable generation directories and an atomic `current` file.
+Interrupted capture leaves the previous generation selected. Replay verifies
+the manifest and copied file hashes before running the compiler. These checks
+detect damage, not malicious writers. Mount the entire store read-only for
+PR workers. Serialize captures per store and remove obsolete generations and
+abandoned staging directories during maintenance when no readers are active.

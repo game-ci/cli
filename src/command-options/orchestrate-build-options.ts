@@ -26,6 +26,14 @@ export class OrchestrateBuildOptions implements IOptions {
         type: 'boolean',
         default: false,
       })
+      .option('captureCompilerSnapshot', {
+        description: 'Capture trusted response files after a completed build into this absolute directory',
+        type: 'string',
+      })
+      .option('compilerSnapshot', {
+        description: 'Use the trusted snapshot in this absolute directory with --compileOnly',
+        type: 'string',
+      })
       .option('compilerPath', {
         description: 'Trusted Roslyn csc.dll or executable for --compileOnly, relative to the project',
         type: 'string',
