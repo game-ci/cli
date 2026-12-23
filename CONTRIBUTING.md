@@ -76,3 +76,7 @@ someone notices and fixes it (this took ~6 hours once, breaking every consumer o
 The script creates the release as a draft (never resolved by `/releases/latest`), builds and attaches binaries to it
 while still a draft, verifies every expected asset actually landed, and only then publishes - so `latest` never resolves
 to an incomplete release.
+
+If it stops halfway, run it again with the same tag from the same commit: it continues with the draft, and builds again
+only when the last build failed or left an asset missing. Publishing keeps the assets it checked, and updates the
+Homebrew tap and the Scoop bucket from their `checksums.txt`.

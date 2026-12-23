@@ -17,6 +17,10 @@
 # present, and only then is it published - so "latest" never resolves to a
 # release with missing assets, by construction.
 #
+# Rerun it with the same tag, from the same commit, to resume a release that
+# stopped halfway: it continues with the draft and with the build that is
+# running or has succeeded, and only builds again when neither is there.
+#
 # Usage: scripts/release/cut-release.sh <tag e.g. v0.1.67> [notes-file]
 #   Requires: gh (authenticated), git, run from a checkout of the commit to
 #   release (that commit does not need to be pushed as a tag beforehand).
@@ -24,86 +28,141 @@
 set -euo pipefail
 
 REPO="game-ci/cli"
+WORKFLOW="release-cli.yml"
 TAG="${1:?Usage: cut-release.sh <tag> [notes-file]}"
 NOTES_FILE="${2:-}"
 COMMIT="$(git rev-parse HEAD)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RELEASE_URL="https://github.com/$REPO/releases/tag/$TAG"
 
-EXPECTED_ASSETS=(
-  checksums.txt
-  game-ci-linux-arm64 game-ci-linux-arm64.tar.gz
-  game-ci-linux-x64 game-ci-linux-x64.tar.gz
-  game-ci-macos-arm64 game-ci-macos-arm64.tar.gz
-  game-ci-macos-x64 game-ci-macos-x64.tar.gz
-  game-ci-windows-x64.exe game-ci-windows-x64.zip
-)
+# What release-cli.yml's run-name gives the build of this tag and commit.
+RUN_TITLE="Build $TAG at $COMMIT"
+POLL_SECONDS="${CUT_RELEASE_POLL_SECONDS:-5}"
+FIND_RUN_ATTEMPTS="${CUT_RELEASE_FIND_RUN_ATTEMPTS:-60}"
+
+fail() {
+  printf '%s\n' "$@" >&2
+  exit 1
+}
+
+# Prints "<isDraft> <commit>", or nothing when the tag has no release.
+read_release() {
+  local output
+  if output="$(gh release view "$TAG" --repo "$REPO" --json isDraft,targetCommitish --jq '"\(.isDraft) \(.targetCommitish)"' 2>&1)"; then
+    echo "$output"
+  elif [ "$output" != "release not found" ]; then
+    fail "Could not read release $TAG: $output"
+  fi
+}
+
+# Ids of the builds of this tag and commit, newest first. The list is not
+# filtered with --event: GitHub's filtered lists can miss a new run for
+# minutes (game-ci/cli#372).
+build_run_ids() {
+  gh run list --repo "$REPO" --workflow "$WORKFLOW" --limit 50 --json databaseId,event,displayTitle \
+    --jq ".[] | select(.event == \"workflow_dispatch\" and .displayTitle == \"$RUN_TITLE\") | .databaseId"
+}
+
+# Waits until run $1 has completed and prints its conclusion.
+wait_for_run() {
+  local state
+  while true; do
+    state="$(gh run view "$1" --repo "$REPO" --json status,conclusion --jq '"\(.status) \(.conclusion)"')" ||
+      fail "Could not read run $1. Draft left in place, NOT published - rerun this script to continue: $RELEASE_URL"
+    case "$state" in
+      "completed "*)
+        echo "${state#completed }"
+        return
+        ;;
+    esac
+    sleep "$POLL_SECONDS"
+  done
+}
+
+# Dispatches a build and prints its run id. The commit is passed explicitly:
+# a draft's tag has no real git ref yet for actions/checkout to resolve.
+dispatch_build() {
+  local known id
+  # `set -e` does not reach into the command substitution this runs in.
+  known="$(build_run_ids)" || fail "Could not list the earlier builds of $TAG; nothing was dispatched."
+  gh workflow run "$WORKFLOW" --repo "$REPO" -f "tag=$TAG" -f "commit=$COMMIT" >&2 ||
+    fail "Could not dispatch $WORKFLOW. Draft left in place: $RELEASE_URL"
+
+  for _ in $(seq 1 "$FIND_RUN_ATTEMPTS"); do
+    for id in $(build_run_ids); do
+      if ! grep -qxF "$id" <<< "$known"; then
+        echo "$id"
+        return
+      fi
+    done
+    sleep "$POLL_SECONDS"
+  done
+
+  fail "Could not find the dispatched run. Draft left in place: $RELEASE_URL" \
+    "Rerun this script once the run shows up, and it continues from there:" \
+    "  gh run list --repo $REPO --workflow $WORKFLOW"
+}
 
 echo "Cutting $TAG at $COMMIT (repo: $REPO)"
 
-# 1. Create as a draft. Not visible via /releases/latest, so nothing can
+# 1. Create or resume a draft. Not visible via /releases/latest, so nothing can
 #    resolve it - and the `v0` major-tag-move workflow (versioning.yml)
 #    doesn't fire either, since it also only triggers on `release: published`.
-echo "==> Creating draft release..."
-if [ -n "$NOTES_FILE" ]; then
-  gh release create "$TAG" --repo "$REPO" --draft --target "$COMMIT" --title "$TAG" --notes-file "$NOTES_FILE"
-else
-  gh release create "$TAG" --repo "$REPO" --draft --target "$COMMIT" --title "$TAG" --generate-notes
-fi
-
-# 2. Build binaries against this exact commit via workflow_dispatch, passing
-#    the commit explicitly - a draft's tag has no real git ref yet for
-#    actions/checkout to resolve on its own.
-echo "==> Dispatching release-cli.yml..."
-DISPATCH_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-gh workflow run release-cli.yml --repo "$REPO" -f "tag=$TAG" -f "commit=$COMMIT"
-
-echo "==> Waiting for the dispatched run to appear..."
-RUN_ID=""
-for _ in $(seq 1 24); do
-  # gh's --jq only accepts a single filter expression (not jq's own extra
-  # flags like --arg), so the "is this newer than our dispatch" comparison
-  # has to happen in bash, not jq, using a plain string comparison against
-  # the ISO 8601 timestamps (which sort lexically the same as chronologically).
-  LATEST_JSON="$(gh run list --repo "$REPO" --workflow release-cli.yml --event workflow_dispatch --limit 1 --json databaseId,createdAt --jq '.[0] // empty')"
-  if [ -n "$LATEST_JSON" ]; then
-    LATEST_CREATED="$(echo "$LATEST_JSON" | python3 -c "import json,sys; print(json.load(sys.stdin)['createdAt'])")"
-    if [[ "$LATEST_CREATED" > "$DISPATCH_TIME" || "$LATEST_CREATED" == "$DISPATCH_TIME" ]]; then
-      RUN_ID="$(echo "$LATEST_JSON" | python3 -c "import json,sys; print(json.load(sys.stdin)['databaseId'])")"
-      break
+RELEASE="$(read_release)"
+case "$RELEASE" in
+  "")
+    echo "==> Creating draft release..."
+    if [ -n "$NOTES_FILE" ]; then
+      gh release create "$TAG" --repo "$REPO" --draft --target "$COMMIT" --title "$TAG" --notes-file "$NOTES_FILE"
+    else
+      gh release create "$TAG" --repo "$REPO" --draft --target "$COMMIT" --title "$TAG" --generate-notes
     fi
-  fi
-  sleep 5
-done
-if [ -z "$RUN_ID" ]; then
-  echo "Could not find the dispatched run after 2 minutes. Check manually and rerun this script once resolved:" >&2
-  echo "  gh run list --repo $REPO --workflow release-cli.yml" >&2
-  echo "Draft left in place: https://github.com/$REPO/releases/tag/$TAG" >&2
-  exit 1
+    ;;
+  "true $COMMIT")
+    echo "==> Resuming the existing draft..."
+    if [ -n "$NOTES_FILE" ]; then
+      gh release edit "$TAG" --repo "$REPO" --notes-file "$NOTES_FILE"
+    fi
+    ;;
+  "true "*)
+    fail "The existing draft of $TAG is for ${RELEASE#true }, not $COMMIT." \
+      "Check that commit out to resume it, or delete the draft to start over: $RELEASE_URL"
+    ;;
+  *)
+    fail "$TAG is already published: $RELEASE_URL"
+    ;;
+esac
+
+# 2. Build the binaries, unless the newest build of this tag and commit is
+#    still running, or succeeded and left every asset on the draft.
+RUN_ID="$(build_run_ids | sed -n 1p)"
+CONCLUSION=""
+if [ -n "$RUN_ID" ]; then
+  echo "==> Found an earlier build, run $RUN_ID; waiting for its result..."
+  CONCLUSION="$(wait_for_run "$RUN_ID")"
+  echo "Run $RUN_ID: $CONCLUSION"
 fi
 
-echo "==> Watching run $RUN_ID (this takes several minutes)..."
-if ! gh run watch "$RUN_ID" --repo "$REPO" --exit-status; then
-  echo "Build failed. Draft left in place, NOT published - fix and rerun this script, or dispatch release-cli.yml manually and rerun once green:" >&2
-  echo "  https://github.com/$REPO/actions/runs/$RUN_ID" >&2
-  echo "  https://github.com/$REPO/releases/tag/$TAG" >&2
-  exit 1
+MISSING="$("$SCRIPT_DIR/missing-assets.sh" "$TAG")"
+if [ "$CONCLUSION" != "success" ] || [ -n "$MISSING" ]; then
+  echo "==> Dispatching $WORKFLOW..."
+  RUN_ID="$(dispatch_build)"
+  echo "==> Waiting for https://github.com/$REPO/actions/runs/$RUN_ID (this takes several minutes)..."
+  CONCLUSION="$(wait_for_run "$RUN_ID")"
+  if [ "$CONCLUSION" != "success" ]; then
+    fail "Build ended with '$CONCLUSION'. Draft left in place, NOT published - rerun this script to build again:" \
+      "  https://github.com/$REPO/actions/runs/$RUN_ID" \
+      "  $RELEASE_URL"
+  fi
+  MISSING="$("$SCRIPT_DIR/missing-assets.sh" "$TAG")"
 fi
 
 # 3. Verify every expected asset actually landed - the build succeeding
-#    doesn't by itself prove the upload-to-release step did, so check the
-#    release object directly rather than trusting the run's green checkmark.
-echo "==> Verifying release assets..."
-ACTUAL_ASSETS="$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name')"
-MISSING=0
-for asset in "${EXPECTED_ASSETS[@]}"; do
-  if ! grep -qxF "$asset" <<< "$ACTUAL_ASSETS"; then
-    echo "  MISSING: $asset" >&2
-    MISSING=1
-  fi
-done
-if [ "$MISSING" -ne 0 ]; then
-  echo "One or more expected assets are missing - NOT publishing. Draft left in place for inspection:" >&2
-  echo "  https://github.com/$REPO/releases/tag/$TAG" >&2
-  exit 1
+#    doesn't by itself prove the upload-to-release step did, so the release
+#    object is checked directly rather than trusting the run's green checkmark.
+if [ -n "$MISSING" ]; then
+  while read -r asset; do echo "  MISSING: $asset" >&2; done <<< "$MISSING"
+  fail "One or more expected assets are missing - NOT publishing. Draft left in place for inspection:" "  $RELEASE_URL"
 fi
 echo "All expected assets present."
 
@@ -112,4 +171,4 @@ echo "All expected assets present."
 #    was already fully built and verified, never a race.
 echo "==> Publishing $TAG..."
 gh release edit "$TAG" --repo "$REPO" --draft=false
-echo "Published: https://github.com/$REPO/releases/tag/$TAG"
+echo "Published: $RELEASE_URL"
