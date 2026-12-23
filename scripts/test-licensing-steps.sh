@@ -986,6 +986,28 @@ check "and warns" "$OUT" "::warning::Failed to return floating license $MASKED_L
 OUT="$(run_all_steps RETURN_LICENSE_ONLY=true STUB_EXIT=1 2>&1)"
 check_failed "return-license fails for any licence it could not return" "$?"
 
+echo "Machine ID of the container"
+# A serial that starts with F gets a random machine ID per container, which a
+# licence shared between containers cannot survive (fixture
+# serial-return-machine-bindings.log).
+machine_id_with() {
+  echo image-id > "$WORK/machine-id"
+  run_step -u SKIP_ACTIVATION MACHINE_ID_FILE="$WORK/machine-id" "$@" bash -c '
+    dbus-uuidgen() { echo random-id; }
+    mkdir() { :; }
+    ln() { :; }
+    source "$STEPS_DIR/randomize_machine_id.sh"' > /dev/null
+  cat "$WORK/machine-id"
+}
+check_eq "a build with an F serial gets its own" "$(machine_id_with UNITY_SERIAL=F4-XXXX)" "random-id"
+check_eq "any other serial keeps the image's" "$(machine_id_with UNITY_SERIAL=SC-XXXX)" "image-id"
+for SHARED in ACTIVATE_ONLY RETURN_LICENSE_ONLY SKIP_ACTIVATION; do
+  check_eq "and so does a container that shares its licence ($SHARED)" \
+    "$(machine_id_with UNITY_SERIAL=F4-XXXX "$SHARED=true")" "image-id"
+done
+check "entrypoint.sh decides it before it runs the steps" \
+  "$(grep -nE 'randomize_machine_id|runsteps' "$REPO_ROOT/dist/platforms/ubuntu/entrypoint.sh" | head -n 1)" "randomize_machine_id"
+
 echo "Platform parity: one fact, written once per platform"
 # Each of these strings describes what Unity prints, so every platform has to
 # agree on it - and each is written out separately, in two languages, under
