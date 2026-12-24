@@ -40,7 +40,8 @@ Shell metacharacters in such a value must never run as a command.
 ## Components that matter least
 
 - `plugins/unity/` is not used by the CLI today. Findings are welcome, one severity level lower.
-- `test-project*/`, `**/test-projects/`, `dist/BlankProject/`, fixtures and mocks are test material and out of scope.
+- `test-project*/`, `**/test-projects/`, fixtures and mocks are test material and out of scope.
+  `dist/BlankProject/` is not: Unity opens it to activate a licence on macOS.
 - `dist/index.js` is a generated bundle. Report the flaw in `src/` or `plugins/` instead.
 - Third-party dependencies are out of scope, unless this project uses one in an unsafe way.
 
