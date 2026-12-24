@@ -1,5 +1,5 @@
 import { describe, it, expect, mock, afterEach, beforeEach } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UnityTestCommand } from './unity-test-command.ts';
@@ -32,6 +32,33 @@ afterEach(() => {
 });
 
 describe('UnityTestCommand', () => {
+  it.each([
+    { docker: true, local: true, libraryCachePolicy: 'off' },
+    { docker: true, local: true },
+    { docker: false },
+  ])('discards a stale generation receipt before tests without generations: %o', async (flags) => {
+    const projectPath = mkdtempSync(join(tmpdir(), 'game-ci-receipt-'));
+    const receipt = join(projectPath, 'Library', '.game-ci-generation.json');
+    mkdirSync(join(projectPath, 'Library'));
+    writeFileSync(receipt, '{}');
+    let receiptDuringRun = true;
+    HostRunner.run = mock(async () => {
+      receiptDuringRun = existsSync(receipt);
+    }) as any;
+    UnityCliAdapter.isAvailable = mock(() => Promise.resolve(true));
+    UnityCliAdapter.test = mock(async () => {
+      receiptDuringRun = existsSync(receipt);
+      return { success: true, output: '' };
+    }) as any;
+
+    try {
+      await new UnityTestCommand('test').execute({ ...flags, hostPlatform: 'linux', projectPath } as any);
+      expect(receiptDuringRun).toBe(false);
+    } finally {
+      rmSync(projectPath, { recursive: true, force: true });
+    }
+  });
+
   it('throws a clear error when the unity CLI binary is unavailable', async () => {
     UnityCliAdapter.isAvailable = mock(() => Promise.resolve(false));
 

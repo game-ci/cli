@@ -23,6 +23,7 @@ it.each(['', 'off'])(
     const restore = vi.spyOn(LocalCacheService, 'restoreEngineCache').mockResolvedValue(true);
     const save = vi.spyOn(LocalCacheService, 'saveEngineCache').mockResolvedValue(undefined);
     const begin = vi.spyOn(LibraryGenerations, 'begin');
+    const discard = vi.spyOn(LibraryGenerations, 'discardReceipt');
     await plugin.initialize(
       {
         projectPath: '.',
@@ -37,6 +38,7 @@ it.each(['', 'off'])(
     expect(restore).toHaveBeenCalledOnce();
     expect(save).toHaveBeenCalledOnce();
     expect(begin).not.toHaveBeenCalled();
+    expect(discard).toHaveBeenCalledExactlyOnceWith(process.cwd());
   },
 );
 
