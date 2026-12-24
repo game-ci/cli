@@ -55,11 +55,19 @@ function defaultTestTargetPlatform(hostPlatform: string = process.platform): str
  */
 export class UnityTestCommand extends CommandBase implements CommandInterface {
   public async execute(options: Options): Promise<boolean> {
-    if (options.docker) {
-      return this.executeDocker(options);
+    const useGenerations = options.libraryCachePolicy && options.libraryCachePolicy !== 'off';
+    if (useGenerations && (options.packageMode || !options.docker)) {
+      throw new Error('libraryCachePolicy requires project tests via --docker (optionally --local)');
     }
-
-    return this.executeUnityCli(options);
+    if (!options.docker) return this.executeUnityCli(options);
+    const library = useGenerations
+      ? (await import('@game-ci/orchestrator/library-cache')).LibraryGenerations.begin(options.libraryCachePolicy, {
+          ...options, targetPlatform: options.targetPlatform || defaultTestTargetPlatform(options.hostPlatform),
+        })
+      : undefined;
+    const passed = await this.executeDocker(options);
+    if (passed) library?.publish();
+    return passed;
   }
 
   private async executeUnityCli(options: Options): Promise<boolean> {

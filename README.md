@@ -46,6 +46,28 @@ game-ci build --engine unity --projectPath ./my-project
 game-ci orchestrate --providerStrategy local-docker
 ```
 
+## Optional Unity Library generations
+
+**Already caching Unity?** Keep your current commands. No runner or provider
+switches strategies automatically. The option below replaces the orchestrator's
+legacy local Library transfer for that invocation. Its LFS and UPM settings
+stay independent.
+
+**Fresh hosted worker?** Keep the standard build above. A local cache will
+disappear with that worker. Use your CI or cloud provider's storage for reuse.
+
+**Same trusted machine and checkout?** Save the last two Unity Library
+generations, including Bee and shader data, with one option.
+
+```bash
+game-ci build ./my-project --target-platform StandaloneLinux64 --library-cache-policy retained
+```
+
+Use `rotate` for a dedicated job that can move the Library away when done.
+Use `off` to override an inherited preset without clearing any files. See
+[cache choices](docs/unity-library-generations.md) for trust boundaries and
+custom stores. When a job only checks C# edits, [run the compiler directly](docs/unity-compiler-checks.md).
+
 ## GitHub Action
 
 Use this repository directly as a GitHub Action to install the CLI on the runner and optionally run

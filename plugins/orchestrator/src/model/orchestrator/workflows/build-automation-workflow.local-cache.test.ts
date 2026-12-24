@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import path from 'node:path';
+import { LibraryGenerations } from '../services/cache/library-generations';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import BuildParameters from '../../build-parameters';
 import Orchestrator from '../orchestrator';
@@ -93,6 +95,63 @@ describe('BuildAutomationWorkflow local cache wiring (isBareLocalProvider only)'
 
     return callOrder;
   }
+
+  it.each([undefined, '', 'off'])(
+    'retains legacy Library behavior with policy %s',
+    async (libraryCachePolicy) => {
+      Orchestrator.buildParameters = makeBuildParameters({
+        libraryCachePolicy,
+        localCacheEnabled: true,
+        localCacheLibrary: true,
+      });
+      stubProviderAndHooks();
+      const begin = vi.spyOn(LibraryGenerations, 'begin');
+      await new BuildAutomationWorkflow().run(makeStepState());
+      expect(begin).not.toHaveBeenCalled();
+      expect(LocalCacheService.restoreEngineCache).toHaveBeenCalledOnce();
+      expect(LocalCacheService.saveEngineCache).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('uses opt-in generations in place of legacy Library only, preserving LFS caching', async () => {
+    Orchestrator.buildParameters = makeBuildParameters({
+      libraryCachePolicy: 'policy',
+      localCacheEnabled: true,
+      localCacheLibrary: true,
+      localCacheLfs: true,
+    });
+    const order = stubProviderAndHooks();
+    vi.spyOn(fs, 'existsSync').mockReturnValue(true);
+    vi.spyOn(fs, 'readFileSync').mockReturnValue('0');
+    vi.spyOn(LibraryGenerations, 'begin').mockImplementation(() => {
+      order.push('restore');
+      return { publish: () => order.push('publish') } as unknown as LibraryGenerations;
+    });
+    await new BuildAutomationWorkflow().run(makeStepState());
+    expect(order).toEqual(['restore', 'runTaskInWorkflow', 'publish']);
+    expect(LocalCacheService.restoreEngineCache).not.toHaveBeenCalled();
+    expect(LocalCacheService.saveEngineCache).not.toHaveBeenCalled();
+    expect(LocalCacheService.restoreLfsCache).toHaveBeenCalledOnce();
+    expect(LocalCacheService.saveLfsCache).toHaveBeenCalledOnce();
+  });
+
+  it.each(['missing', '1'])(
+    'does not publish when a resolved provider reports Unity status %s',
+    async (status) => {
+      Orchestrator.buildParameters = makeBuildParameters({ libraryCachePolicy: 'policy' });
+      stubProviderAndHooks();
+      const publish = vi.fn();
+      vi.spyOn(LibraryGenerations, 'begin').mockReturnValue({
+        publish,
+      } as unknown as LibraryGenerations);
+      vi.spyOn(fs, 'existsSync').mockReturnValue(status !== 'missing');
+      vi.spyOn(fs, 'readFileSync').mockReturnValue(status);
+      await expect(new BuildAutomationWorkflow().run(makeStepState())).rejects.toThrow(
+        'Unity runsteps exit status',
+      );
+      expect(publish).not.toHaveBeenCalled();
+    },
+  );
 
   it('does not touch LocalCacheService when localCacheEnabled is unset/false (no behavior change from baseline)', async () => {
     Orchestrator.buildParameters = makeBuildParameters({

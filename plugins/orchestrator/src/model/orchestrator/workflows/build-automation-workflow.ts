@@ -4,6 +4,8 @@ import { OrchestratorStepParameters } from '../options/orchestrator-step-paramet
 import { WorkflowInterface } from './workflow-interface';
 import { CommandHookService } from '../services/hooks/command-hook-service';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { LibraryGenerations } from '../services/cache/library-generations';
 import fs from 'node:fs';
 import Orchestrator from '../orchestrator';
 import { ContainerHookService } from '../services/hooks/container-hook-service';
@@ -51,13 +53,26 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
     // in beforeLocalBuild() for the unity-builder integration surface, but
     // calls LocalCacheService directly instead of going through that surface
     // (this code path is the standalone `game-ci orchestrate` CLI command).
+    const bp = Orchestrator.buildParameters;
+    const useGenerations = LibraryGenerations.enabled(bp.libraryCachePolicy);
+    if (useGenerations && !BuildAutomationWorkflow.isBareLocalProvider) {
+      throw new Error('libraryCachePolicy needs a local or local-system provider');
+    }
     const localCacheState = await BuildAutomationWorkflow.restoreLocalCacheIfEnabled();
+    const library = useGenerations
+      ? LibraryGenerations.begin(bp.libraryCachePolicy, bp)
+      : undefined;
+    // A successful log-stream/post-build process does not imply Unity succeeded.
+    // Bind the runsteps exit status to this invocation, never to a retained log.
+    const receiptId = library ? randomUUID() : '';
+    const receipt = path.join(process.cwd(), 'temp', 'job-log.txt.' + receiptId);
 
     try {
       output += await Orchestrator.Provider.runTaskInWorkflow(
         Orchestrator.buildParameters.buildGuid,
         baseImage.toString(),
-        BuildAutomationWorkflow.BuildWorkflow,
+        (library ? 'export GAME_CI_RECEIPT=' + receiptId + '\n' : '') +
+          BuildAutomationWorkflow.BuildWorkflow,
         `/${OrchestratorFolders.buildVolumeFolder}`,
         `/${OrchestratorFolders.buildVolumeFolder}/`,
         orchestratorStepState.environment,
@@ -65,10 +80,11 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
       );
       OrchestratorLogger.logWithTime('Build time');
 
-      // Save step mirrors plugin-lifecycle.ts's afterLocalBuild() handling.
-      // Only reached if runTaskInWorkflow above resolved rather than
-      // throwing, i.e. Unity actually ran to completion. Success-path
-      // behavior is unchanged by the failure-path addition below.
+      if (library) {
+        const code = fs.existsSync(receipt) ? fs.readFileSync(receipt, 'utf8').trim() : 'missing';
+        if (code !== '0') throw new Error('Unity runsteps exit status: ' + code);
+      }
+      library?.publish();
       await BuildAutomationWorkflow.saveLocalCacheIfEnabled(localCacheState);
     } catch (error) {
       // runTaskInWorkflow threw -- Unity's build/test run failed. Previously
@@ -78,9 +94,27 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
       // fine to keep. Evaluate an opt-in "cache floor" save before
       // re-throwing -- this never swallows or replaces the original
       // failure, it only banks a cache alongside it.
-      await BuildAutomationWorkflow.saveLocalCacheOnFailureIfEnabled(localCacheState);
+      if (library && bp.localCacheSaveOnFailure) {
+        const diagnostics = BuildAutomationWorkflow.analyzeRunForCacheFloor(receiptId);
+        if (
+          diagnostics?.importCompleted &&
+          !diagnostics.crashEvidenceFound &&
+          !BuildAutomationWorkflow.isCorruptionSpecificCategory(diagnostics.failureCategory)
+        ) {
+          library.publish('floor');
+        }
+      }
+      await BuildAutomationWorkflow.saveLocalCacheOnFailureIfEnabled(localCacheState, receiptId);
 
       throw error;
+    } finally {
+      if (library) {
+        try {
+          fs.rmSync(receipt, { force: true });
+        } catch {
+          OrchestratorLogger.logWarning('Unable to remove Unity exit receipt');
+        }
+      }
     }
 
     output += await ContainerHookService.RunPostBuildSteps(orchestratorStepState);
@@ -182,7 +216,7 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
         await LocalCacheService.restoreLfsCache(workspacePath, cacheRoot, cacheKey);
       }
 
-      if (bp.localCacheLibrary) {
+      if (!LibraryGenerations.enabled(bp.libraryCachePolicy) && bp.localCacheLibrary) {
         const fallbackKeys = bp.localCacheFallback
           ? LocalCacheService.generateCacheKeyCandidates(
               cacheRoot,
@@ -236,7 +270,7 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
       const workspacePath = process.cwd();
       const projectFullPath = path.join(workspacePath, bp.projectPath);
 
-      if (bp.localCacheLibrary) {
+      if (!LibraryGenerations.enabled(bp.libraryCachePolicy) && bp.localCacheLibrary) {
         await LocalCacheService.saveEngineCache(projectFullPath, cacheRoot, cacheKey, {
           saveMode: bp.localCacheMode as any,
           skipOnLfsPointerPoisoning: true,
@@ -344,16 +378,25 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
    * callers must treat that as "cannot classify this failure" and therefore
    * not bank anything.
    */
-  private static analyzeRunForCacheFloor(): UnityRunDiagnostics | undefined {
+  private static analyzeRunForCacheFloor(receiptId?: string): UnityRunDiagnostics | undefined {
     try {
       const bp = Orchestrator.buildParameters;
       const projectPath = path.isAbsolute(bp.projectPath || '')
         ? bp.projectPath
         : path.join(process.cwd(), bp.projectPath || '.');
       const logFilePath = path.join(process.cwd(), 'temp', 'job-log.txt');
-      const logText = BuildAutomationWorkflow.readEditorLogForCacheFloor(logFilePath);
+      let logText = BuildAutomationWorkflow.readEditorLogForCacheFloor(logFilePath);
+      if (receiptId) {
+        const marker = 'GAME_CI_START:' + receiptId;
+        const start = logText.lastIndexOf(marker);
+        if (start < 0 || logText.lastIndexOf('GAME_CI_START:') !== start) return;
+        logText = logText.slice(start + marker.length);
+      }
 
-      const exitCodeMatch = logText.match(/RUNSTEPS_EXIT_CODE:(-?\d+)/);
+      // Preserve the legacy first-match classifier unless this run opted into generations.
+      const exitCodeMatch = receiptId
+        ? [...logText.matchAll(/RUNSTEPS_EXIT_CODE:(-?\d+)/g)].pop()
+        : logText.match(/RUNSTEPS_EXIT_CODE:(-?\d+)/);
       // A failure with no recovered exit code still needs a nonzero
       // placeholder -- categorizeFailure() has an exitCode === 0 branch
       // (SUCCESS) that must never be hit here, since this is only invoked
@@ -400,6 +443,7 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
    */
   private static async saveLocalCacheOnFailureIfEnabled(
     cacheState: { cacheRoot: string; cacheKey: string } | undefined,
+    receiptId?: string,
   ): Promise<void> {
     const bp = Orchestrator.buildParameters;
     if (
@@ -412,7 +456,7 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
     }
 
     try {
-      const diagnostics = BuildAutomationWorkflow.analyzeRunForCacheFloor();
+      const diagnostics = BuildAutomationWorkflow.analyzeRunForCacheFloor(receiptId);
       if (!diagnostics) {
         return;
       }
@@ -433,7 +477,7 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
       const workspacePath = process.cwd();
       const projectFullPath = path.join(workspacePath, bp.projectPath);
 
-      if (bp.localCacheLibrary) {
+      if (!LibraryGenerations.enabled(bp.libraryCachePolicy) && bp.localCacheLibrary) {
         // LocalCacheService.saveCacheFolder is the final arbiter: it enforces
         // both the unconditional corruption-specific block and the
         // import-completed requirement itself (see LocalCacheSaveOptions),
@@ -756,7 +800,9 @@ echo "CACHE_KEY=$CACHE_KEY"`;
     mkdir -p "$ACTIVATE_LICENSE_PATH"
     mkdir -p "$GITHUB_WORKSPACE/$BUILD_PATH"
     # Pipe runsteps.sh output through log stream to capture Unity build/activation output
-    { bash "$STEPS_DIR/runsteps.sh"; echo "RUNSTEPS_EXIT_CODE:$?" >> "$LOG_FILE"; } | ${hostCli} remote-cli-log-stream --logFile "$LOG_FILE"
+    ${LibraryGenerations.enabled(bp.libraryCachePolicy)
+      ? '{ echo "GAME_CI_START:$GAME_CI_RECEIPT" >> "$LOG_FILE"; rc=0; bash "$STEPS_DIR/runsteps.sh" || rc=$?; echo "RUNSTEPS_EXIT_CODE:$rc" >> "$LOG_FILE"; echo "$rc" > "$LOG_FILE.$GAME_CI_RECEIPT"; }'
+      : '{ bash "$STEPS_DIR/runsteps.sh"; echo "RUNSTEPS_EXIT_CODE:$?" >> "$LOG_FILE"; }'} | ${hostCli} remote-cli-log-stream --logFile "$LOG_FILE"
     ${hostCli} remote-cli-post-build`;
     }
 

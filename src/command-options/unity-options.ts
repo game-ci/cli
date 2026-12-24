@@ -10,6 +10,10 @@ import * as nodeFs from 'node:fs';
 export class UnityOptions implements IOptions {
   public static configure = async (yargs: YargsInstance): Promise<void> => {
     await yargs
+      .option('libraryCachePolicy', {
+        description: 'Optional Unity Library generations (default unchanged). retained copies, rotate moves, JSON customizes, off cancels only this policy',
+        type: 'string',
+      })
       .option('targetPlatform', {
         alias: 't',
         description: 'The platform to build your project for',

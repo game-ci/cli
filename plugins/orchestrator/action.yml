@@ -464,6 +464,10 @@ inputs:
     default: ''
 
   # ─── Local cache ───────────────────────────────────────────────────
+  libraryCachePolicy:
+    required: false
+    default: ''
+    description: 'Optional Unity Library generations. Leave unset to keep your existing cache. retained copies, rotate moves, JSON customizes, off cancels only this policy.'
   localCacheEnabled:
     required: false
     default: 'false'
@@ -897,6 +901,7 @@ runs:
         INPUT_SUBMODULEPROFILEPATH: ${{ inputs.submoduleProfilePath }}
         INPUT_SUBMODULEVARIANTPATH: ${{ inputs.submoduleVariantPath }}
         INPUT_SUBMODULETOKEN: ${{ inputs.submoduleToken }}
+        INPUT_LIBRARYCACHEPOLICY: ${{ inputs.libraryCachePolicy }}
         INPUT_LOCALCACHEENABLED: ${{ inputs.localCacheEnabled }}
         INPUT_LOCALCACHEROOT: ${{ inputs.localCacheRoot }}
         INPUT_LOCALCACHELIBRARY: ${{ inputs.localCacheLibrary }}

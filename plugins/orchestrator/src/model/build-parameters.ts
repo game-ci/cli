@@ -126,6 +126,8 @@ class BuildParameters {
   rcloneRemote!: string;
 
   // ── caching / workspace isolation ───────────────────────────────────
+  libraryCachePolicy?: string;
+  profile?: string;
   localCacheEnabled!: boolean;
   localCacheLibrary!: boolean;
   localCacheLfs!: boolean;

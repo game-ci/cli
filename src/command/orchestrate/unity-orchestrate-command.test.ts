@@ -101,6 +101,12 @@ describe('UnityOrchestrateCommand', () => {
       await command.configureOptions(mockYargs);
 
       for (const name of [
+        'seedSubmodulesFrom',
+        'compileOnly',
+        'captureCompilerSnapshot',
+        'compilerSnapshot',
+        'compilerPath',
+        'compileResponse',
         'targetPlatform',
         'buildName',
         'buildsPath',

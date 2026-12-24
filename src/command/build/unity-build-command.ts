@@ -22,6 +22,9 @@ export class UnityBuildCommand extends CommandBase implements CommandInterface {
 
     PlatformValidation.checkCompatibility(options);
     UnityProject.assertAssetsDirectory(options.projectPath || '.');
+    const library = options.libraryCachePolicy && options.libraryCachePolicy !== 'off'
+      ? (await import('@game-ci/orchestrator/library-cache')).LibraryGenerations.begin(options.libraryCachePolicy, options)
+      : undefined;
     CacheValidation.verify(options);
 
     // The Windows-only-Editor-plugin visibility gate (see
@@ -97,6 +100,7 @@ export class UnityBuildCommand extends CommandBase implements CommandInterface {
     }
 
     if (buildError) throw buildError;
+    if (buildSucceeded) library?.publish();
 
     await Output.setBuildVersion(options.buildVersion);
     await Output.setAndroidVersionCode(options.androidVersionCode);

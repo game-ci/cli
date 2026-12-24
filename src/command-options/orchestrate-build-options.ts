@@ -21,6 +21,65 @@ import { IOptions } from './options-interface.ts';
 export class OrchestrateBuildOptions implements IOptions {
   public static async configure(yargs: YargsInstance): Promise<void> {
     yargs
+      .option('compileOnly', {
+        description: 'Run local C# response files without Unity, provider startup or a player build',
+        type: 'boolean',
+        default: false,
+      })
+      .option('seedSubmodulesFrom', {
+        description: 'Seed missing exact gitlinks from an absolute local checkout before submodule update',
+        type: 'string',
+      })
+      .option('captureCompilerSnapshot', {
+        description: 'Capture trusted response files after a completed build into this absolute directory',
+        type: 'string',
+      })
+      .option('compilerSnapshot', {
+        description: 'Use the trusted snapshot in this absolute directory with --compileOnly',
+        type: 'string',
+      })
+      .option('compilerPath', {
+        description: 'Trusted Roslyn csc.dll or executable for --compileOnly, relative to the project',
+        type: 'string',
+      })
+      .option('compileResponse', {
+        description: 'Trusted Unity Bee assembly response files in dependency order for --compileOnly',
+        type: 'string',
+        array: true,
+      })
+      .option('compileResponseDir', {
+        description: 'Trusted single-target Bee directory to discover during snapshot capture',
+        type: 'string',
+      })
+      .option('compileScope', {
+        description: 'Match a caller-defined target and variant on snapshot capture and replay',
+        type: 'string',
+      })
+      .option('compileChanged', {
+        description: 'Compile changed snapshot sources and their consumers',
+        type: 'boolean',
+      })
+      .option('compileAssembly', {
+        description: 'Select captured assembly names and their consumers',
+        type: 'string',
+        array: true,
+      })
+      .option('compileMaxAssemblies', {
+        description: 'Maximum assemblies (default 8 during selective replay)',
+        type: 'number',
+      })
+      .option('compileMaxSources', {
+        description: 'Maximum changed sources (default 32 during selective replay)',
+        type: 'number',
+      })
+      .option('compileTimeoutSeconds', {
+        description: 'Compilation deadline in seconds (default 120 during selective replay)',
+        type: 'number',
+      })
+      .option('compileReport', {
+        description: 'Write the compile outcome to an absolute external JSON path',
+        type: 'string',
+      })
       .option('targetPlatform', {
         description: 'The platform to build your project for. Defaults to StandaloneLinux64.',
         type: 'string',
