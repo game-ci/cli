@@ -5,6 +5,7 @@ import { System } from "./system/system.ts";
 import { UnityBuildValidation } from "./unity/build-validation/unity-build-validation.ts";
 import { UnityBatchmodeFailure } from "./unity/unity-batchmode-failure.ts";
 import { UnityEnvironment } from "../logic/unity/environment.ts";
+import { ServicesConfig } from "../logic/unity/license/services-config.ts";
 import { SecretRedaction } from "./secret-redaction.ts";
 import { logLinuxRunnerResources } from "./linux-runner-resources.ts";
 import { resolveOfficialUnityEditorImage } from "./unity/runner/resolve-editor-image.ts";
@@ -101,7 +102,7 @@ class Docker {
   }
 
   static async run(image: string, options: Options) {
-    const { hostPlatform, hostOS, engine, activateOnly, runTests, buildMethod } = options;
+    const { hostPlatform, hostOS, engine, activateOnly, returnLicenseOnly, runTests, buildMethod } = options;
 
     this.assertProjectPathIsMounted(options);
 
@@ -177,6 +178,7 @@ class Docker {
       // build. An activate-only run never produces one - it was throwing
       // "There was an error building the project" on every successful
       // activation, because there's no build to validate in the first place.
+      // Returning a license has no build either.
       //
       // A test run (game-ci/unity-test-runner#310) has exactly the same
       // shape and was missed by that fix: `game-ci test --docker` produces
@@ -196,7 +198,7 @@ class Docker {
       // signal the CLI has for a custom method, matching v4/v5.
       switch (engine) {
         case "unity":
-          if (!activateOnly && !runTests && !buildMethod) {
+          if (!activateOnly && !returnLicenseOnly && !runTests && !buildMethod) {
             UnityBuildValidation.validateBuild(dockerRun.output);
           }
           break;
@@ -282,7 +284,6 @@ class Docker {
       currentWorkDir,
       homeDir,
       cliDistPath,
-      runnerTempPath,
       sshAgent,
       sshPublicKeysDirectoryPath,
       gitPrivateToken,
@@ -299,6 +300,7 @@ class Docker {
       dockerShmSize,
       engineLaunchWrapper,
       runTests,
+      floatingLeasesPath,
     } = options as Options & { commands?: string };
 
     const home = homeDir;
@@ -344,7 +346,9 @@ class Docker {
       `--volume "${cliDistPath}/settings-applier:/GameCISettingsApplier:z"`,
       isUnityDefaultFlow ? `--volume "${cliDistPath}/platforms/ubuntu/steps:/steps:z"` : "",
       isUnityDefaultFlow ? `--volume "${cliDistPath}/platforms/ubuntu/entrypoint.sh:/entrypoint.sh:z"` : "",
-      isUnityDefaultFlow ? `--volume "${cliDistPath}/unity-config:/usr/share/unity3d/config:z"` : "",
+      isUnityDefaultFlow ? `--volume "${ServicesConfig.directory(options)}:/usr/share/unity3d/config:z"` : "",
+      floatingLeasesPath ? `--volume "${floatingLeasesPath}:/floating-leases:z"` : "",
+      floatingLeasesPath ? "--env FLOATING_LEASES_DIR=/floating-leases" : "",
       // --testPlatforms=standalone copies these Editor/Player helper scripts
       // into the project before building the standalone test player. Without
       // this mount, test.sh's `cp -R "/UnityTestRunnerAction/Assets/..."`
@@ -382,6 +386,10 @@ class Docker {
       dockerIsolationMode,
       engineLaunchWrapper,
       runTests,
+      runnerTempPath,
+      activateOnly,
+      returnLicenseOnly,
+      floatingLeasesPath,
     } = options as Options & { commands?: string };
 
     // Same "don't force Unity's flow onto a non-Unity engine" fix as
@@ -409,6 +417,18 @@ class Docker {
     const vs2022Mount =
       isUnityDefaultFlow && fs.existsSync(vs2022Path) ? `  --volume="${vs2022Path}":"${vs2022Path}" \`` : "";
 
+    // entrypoint.ps1 copies .upmconfig.toml from C:/githubhome, so a workflow
+    // can hand private UPM registry credentials to the container by writing
+    // the file to $RUNNER_TEMP/_github_home. Mounted only when that folder
+    // exists, as Docker cannot bind a source path that does not, and read-only,
+    // as the container only copies from it. Licence-only runs resolve no
+    // packages, so they are not given the credentials.
+    const githubHome = runnerTempPath ? path.join(runnerTempPath, "_github_home") : "";
+    const githubHomeMount =
+      isUnityDefaultFlow && !activateOnly && !returnLicenseOnly && githubHome && fs.existsSync(githubHome)
+        ? `  --volume="${githubHome}":"C:/githubhome:ro" \``
+        : "";
+
     // Note: the equals sign (=) is needed in Powershell.
     // Note: homedir is currently not configured for windows (yet).
     return [
@@ -424,6 +444,7 @@ class Docker {
       resolveShmSize(dockerShmSize) ? `  --shm-size=${resolveShmSize(dockerShmSize)} \`` : "",
       dockerIsolationMode ? `  --isolation=${dockerIsolationMode} \`` : "",
       `  --volume="${currentWorkDir}":"c:${dockerWorkspacePath}" \``,
+      githubHomeMount,
       isUnityDefaultFlow ? `  --volume="${cliStoragePath}/registry-keys":"c:/registry-keys" \`` : "",
       isUnityDefaultFlow
         ? '  --volume="C:/Program Files (x86)/Microsoft Visual Studio":"C:/Program Files (x86)/Microsoft Visual Studio" `'
@@ -439,7 +460,9 @@ class Docker {
       `  --volume="${cliDistPath}/settings-applier":"c:/GameCISettingsApplier" \``,
       isUnityDefaultFlow ? `  --volume="${cliDistPath}/platforms/windows":"c:/steps" \`` : "",
       isUnityDefaultFlow ? `  --volume="${cliDistPath}/BlankProject":"c:/BlankProject" \`` : "",
-      isUnityDefaultFlow ? `  --volume="${cliDistPath}/unity-config":"c:/ProgramData/Unity/config" \`` : "",
+      isUnityDefaultFlow ? `  --volume="${ServicesConfig.directory(options)}":"c:/ProgramData/Unity/config" \`` : "",
+      floatingLeasesPath ? `  --volume="${floatingLeasesPath}":"c:/floating-leases" \`` : "",
+      floatingLeasesPath ? "  --env FLOATING_LEASES_DIR=c:/floating-leases `" : "",
       // Windows counterpart of getLinuxCommand's own
       // /UnityTestRunnerAction mount - see the comment there. Consumed by
       // platforms/windows/steps/test.ps1's $TestRunnerActionDir fallback.

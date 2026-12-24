@@ -13,7 +13,7 @@ class MacBuilder {
    * passed directly via System.run's `env` option.
    */
   private static buildEnv(options: Options): Record<string, string> {
-    const { currentWorkDir, cliDistPath } = options;
+    const { currentWorkDir, cliDistPath, floatingLeasesPath } = options;
     const extraVariables = options.engine === 'unity' ? UnityEnvironment.getVariables(options) : [];
     const variables = ImageEnvironmentFactory.getEnvironmentVariables(options, extraVariables);
     const env: Record<string, string> = {};
@@ -26,6 +26,7 @@ class MacBuilder {
     // needs the real host values since there's no container remapping.
     if (currentWorkDir) env.GITHUB_WORKSPACE = currentWorkDir;
     if (cliDistPath) env.ACTION_FOLDER = cliDistPath;
+    if (floatingLeasesPath) env.FLOATING_LEASES_DIR = floatingLeasesPath;
     return env;
   }
 

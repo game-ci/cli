@@ -6,6 +6,8 @@ import { CommandBase } from '../command-base.ts';
 import { UnityOptions } from '../../command-options/unity-options.ts';
 import type { YargsInstance, Options } from '../../dependencies.ts';
 import { PlatformValidation } from '../../logic/unity/platform-validation/platform-validation.ts';
+import { FloatingLeases } from '../../logic/unity/license/floating-leases.ts';
+import { SecretRedaction } from '../../model/secret-redaction.ts';
 import { ProjectOptions } from '../../command-options/project-options.ts';
 import { UnityTargetPlatform } from '../../model/unity/target-platform/unity-target-platform.ts';
 
@@ -39,16 +41,49 @@ export class ReturnLicenseCommand extends CommandBase implements CommandInterfac
 
     PlatformValidation.checkCompatibility(returnLicenseOptions);
 
+    const isFloating = FloatingLeases.areUsedBy(options);
+    const leases = isFloating ? FloatingLeases.read(options) : [];
+    if (isFloating && leases.length === 0) {
+      throw new Error(String.dedent`
+        There is no floating license to return: no \`game-ci activate\` recorded one for this
+        licensing server in ${options.currentWorkDir}.
+
+        Run return-license in the same directory, on the same machine and as the same user as activate.
+        A seat that was acquired elsewhere stays held until its lease expires.
+      `);
+    }
+    SecretRedaction.register(...leases);
+
     const image = new RunnerImageTag(returnLicenseOptions);
     if (log.isVerbose) log.debug('Using image:', image);
 
     await PlatformSetup.setup(returnLicenseOptions);
 
+    const returnLicense = (runOptions: Options) =>
+      hostPlatform === 'darwin' ? MacBuilder.run(runOptions) : Docker.run(image.toString(), runOptions);
+
     await log.group('Unity return license', async () => {
-      if (hostPlatform === 'darwin') {
-        await MacBuilder.run(returnLicenseOptions);
-      } else {
-        await Docker.run(image.toString(), returnLicenseOptions);
+      if (!isFloating) {
+        await returnLicense(returnLicenseOptions);
+
+        return;
+      }
+
+      // Every lease gets its try, so one that fails does not keep the others held.
+      const failures: Error[] = [];
+      for (const floatingLease of leases) {
+        try {
+          await returnLicense({ ...returnLicenseOptions, floatingLease });
+          FloatingLeases.forget(options, floatingLease);
+        } catch (error) {
+          failures.push(error as Error);
+        }
+      }
+      if (failures.length > 0) {
+        throw new Error(
+          `Could not return ${failures.length} of ${leases.length} floating license(s). Run return-license again to retry.\n\n` +
+            failures.map(({ message }) => message).join('\n\n'),
+        );
       }
     });
 

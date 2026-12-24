@@ -1,9 +1,11 @@
 import { describe, it, expect, mock, afterEach } from "bun:test";
 import { Action } from "./action.ts";
 import { Docker } from "./docker.ts";
+import { ServicesConfig } from "../logic/unity/license/services-config.ts";
 import { System } from "./system/system.ts";
 import { UnityBuildValidation } from "./unity/build-validation/unity-build-validation.ts";
 import { fsSync as fs, path } from "../dependencies.ts";
+import os from "node:os";
 
 describe("Docker", () => {
   const originalSystemRun = System.run;
@@ -35,7 +37,7 @@ describe("Docker", () => {
     expect(run).toHaveBeenCalledTimes(pin ? 1 : 2);
   });
 
-  it("skips build-output validation for activate-only runs (game-ci/unity-activate#111)", async () => {
+  it.each(["activateOnly", "returnLicenseOnly"])("skips build-output validation for %s runs (game-ci/unity-activate#111)", async (licenseOnly) => {
     // Real bug: validateBuild() requires a "# Build results #" section,
     // which only a real build ever produces - it threw on every successful
     // activation, since there's nothing to build.
@@ -53,7 +55,7 @@ describe("Docker", () => {
       gitPrivateToken: "",
       dockerWorkspacePath: "/github/workspace",
       engine: "unity",
-      activateOnly: true,
+      [licenseOnly]: true,
     } as any);
 
     expect(validateBuildMock).not.toHaveBeenCalled();
@@ -558,6 +560,117 @@ describe("Docker", () => {
     fs.existsSync = originalExistsSync;
 
     expect(command).not.toContain('"C:/Program Files/Microsoft Visual Studio"');
+  });
+
+  // entrypoint.ps1 copies C:/githubhome/.upmconfig.toml into the container's
+  // profile, so a workflow that writes it to $RUNNER_TEMP/_github_home can
+  // reach private UPM registries (#367).
+  describe("floating licence mounts", () => {
+    const commandFor = (hostOS: string, options: Record<string, unknown>) =>
+      (Docker as any)[hostOS === "windows" ? "getWindowsCommand" : "getLinuxCommand"]("image", {
+        hostOS,
+        currentWorkDir: "/work",
+        homeDir: "/home/runner",
+        cliDistPath: "/dist",
+        cliStoragePath: "/storage",
+        dockerWorkspacePath: "/github/workspace",
+        engine: "unity",
+        ...options,
+      }) as string;
+
+    it.each([
+      ["linux", "/usr/share/unity3d/config"],
+      ["windows", "c:/ProgramData/Unity/config"],
+    ])("mounts the config of this run's own licence server (%s)", (hostOS, target) => {
+      const one = { unityLicensingServer: "http://one:8080", cliDistPath: "/dist" } as any;
+      const two = { ...one, unityLicensingServer: "http://two:8080" };
+
+      expect(commandFor(hostOS, one)).toContain(ServicesConfig.directory(one));
+      expect(commandFor(hostOS, one)).toContain(target);
+      expect(commandFor(hostOS, two)).not.toContain(ServicesConfig.directory(one));
+    });
+
+    it.each([
+      ["linux", "/leases:/floating-leases:z", "FLOATING_LEASES_DIR=/floating-leases"],
+      ["windows", '"/leases":"c:/floating-leases"', "FLOATING_LEASES_DIR=c:/floating-leases"],
+    ])("lets an activation record its lease (%s)", (hostOS, mount, variable) => {
+      const command = commandFor(hostOS, { activateOnly: true, floatingLeasesPath: "/leases" });
+
+      expect(command).toContain(mount);
+      expect(command).toContain(variable);
+    });
+
+    it.each(["linux", "windows"])("records nothing for a build, which returns its own lease (%s)", (hostOS) => {
+      expect(commandFor(hostOS, {})).not.toContain("floating-leases");
+    });
+
+    it.each(["linux", "windows"])("hands the lease to return to the container (%s)", (hostOS) => {
+      const command = commandFor(hostOS, { returnLicenseOnly: true, floatingLease: "lease-one" });
+
+      expect(command).toMatch(/--env FLOATING_LICENSE=["']lease-one["']/);
+    });
+  });
+
+  describe("GitHub home mount on Windows", () => {
+    const windowsCommand = (options: Record<string, unknown>) =>
+      (Docker as any).getWindowsCommand("game-ci/unity-editor-stub:latest", {
+        currentWorkDir: "C:/work/cli",
+        homeDir: "C:/Users/runner",
+        cliDistPath: "C:/work/cli/dist",
+        cliStoragePath: "C:/work/.game-ci",
+        unitySerial: "",
+        gitPrivateToken: "",
+        dockerWorkspacePath: "/github/workspace",
+        engine: "unity",
+        ...options,
+      }) as string;
+
+    const withRunnerTemp = (test: (runnerTempPath: string) => void) => {
+      const runnerTempPath = fs.mkdtempSync(path.join(os.tmpdir(), "runner-temp-"));
+      try {
+        test(runnerTempPath);
+      } finally {
+        fs.rmSync(runnerTempPath, { recursive: true, force: true });
+      }
+    };
+
+    it("mounts $RUNNER_TEMP/_github_home read-only at C:/githubhome when it exists", () => {
+      withRunnerTemp((runnerTempPath) => {
+        const githubHome = path.join(runnerTempPath, "_github_home");
+        fs.mkdirSync(githubHome);
+
+        expect(windowsCommand({ runnerTempPath })).toContain(`--volume="${githubHome}":"C:/githubhome:ro"`);
+      });
+    });
+
+    it("mounts nothing at C:/githubhome when $RUNNER_TEMP/_github_home does not exist", () => {
+      withRunnerTemp((runnerTempPath) => {
+        expect(windowsCommand({ runnerTempPath })).not.toContain("C:/githubhome");
+      });
+    });
+
+    // Activating and returning a licence resolve no packages.
+    it.each(["activateOnly", "returnLicenseOnly"])("mounts nothing at C:/githubhome for %s", (licenseOnly) => {
+      withRunnerTemp((runnerTempPath) => {
+        fs.mkdirSync(path.join(runnerTempPath, "_github_home"));
+
+        expect(windowsCommand({ runnerTempPath, [licenseOnly]: true })).not.toContain("C:/githubhome");
+      });
+    });
+
+    it("mounts nothing at C:/githubhome outside a runner", () => {
+      expect(windowsCommand({ runnerTempPath: "" })).not.toContain("C:/githubhome");
+    });
+
+    it("mounts nothing at C:/githubhome for an engine with its own commands", () => {
+      withRunnerTemp((runnerTempPath) => {
+        fs.mkdirSync(path.join(runnerTempPath, "_github_home"));
+
+        expect(
+          windowsCommand({ runnerTempPath, engine: "godot", commands: "godot --headless --export-release Windows" }),
+        ).not.toContain("C:/githubhome");
+      });
+    });
   });
 
   // Regression test for a real bug: dist/test-standalone-scripts holds the

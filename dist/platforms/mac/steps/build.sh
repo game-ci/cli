@@ -217,10 +217,12 @@ run_unity_build() {
 # CLI option (see UnityEnvironment.getVariables) - not a bare, undocumented env
 # var - so a genuine (non-transient) license misconfiguration can be set to
 # fail on the first attempt (--licenseRetryMaxAttempts=1) instead of always
-# paying for 4 attempts with no way to turn it down.
-UNITY_BUILD_MAX_ATTEMPTS="${UNITY_LICENSE_RETRY_MAX_ATTEMPTS:-5}"
-UNITY_BUILD_RETRY_DELAY_SECONDS=20
+# paying for every attempt with no way to turn it down.
+UNITY_BUILD_MAX_ATTEMPTS="${UNITY_LICENSE_RETRY_MAX_ATTEMPTS:-12}"
 UNITY_BUILD_TRANSIENT_LICENSE_ERROR_PATTERN='TimeoutPolicy did not complete|Access token is unavailable|entitlement groups and 0 free entitlements|License activation has failed|No valid Unity Editor license found|License is not active'
+
+# shellcheck source=dist/platforms/mac/steps/licensing_method.sh
+source "$ACTION_FOLDER/platforms/mac/steps/licensing_method.sh"
 
 BUILD_LOG="$(mktemp)"
 for ATTEMPT in $(seq 1 "$UNITY_BUILD_MAX_ATTEMPTS"); do
@@ -232,10 +234,8 @@ for ATTEMPT in $(seq 1 "$UNITY_BUILD_MAX_ATTEMPTS"); do
   fi
 
   if [ "$ATTEMPT" -lt "$UNITY_BUILD_MAX_ATTEMPTS" ] && grep -qE "$UNITY_BUILD_TRANSIENT_LICENSE_ERROR_PATTERN" "$BUILD_LOG"; then
-    # Exponential backoff (20s, 40s, 80s, ...) - see activate.sh's matching
-    # comment.
-    UNITY_BUILD_RETRY_DELAY=$((UNITY_BUILD_RETRY_DELAY_SECONDS * (1 << (ATTEMPT - 1))))
-    echo "Unity build failed with a known-transient licensing error (attempt $ATTEMPT/$UNITY_BUILD_MAX_ATTEMPTS) - retrying in ${UNITY_BUILD_RETRY_DELAY}s..."
+    UNITY_BUILD_RETRY_DELAY="$(unity_license_retry_delay "$ATTEMPT")"
+    unity_license_retry_notice "Unity build" "$ATTEMPT" "$UNITY_BUILD_MAX_ATTEMPTS" "$UNITY_BUILD_RETRY_DELAY"
     sleep "$UNITY_BUILD_RETRY_DELAY"
     continue
   fi

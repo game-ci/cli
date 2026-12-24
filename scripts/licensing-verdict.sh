@@ -60,11 +60,9 @@ LV_NO_LICENCE_PATTERN='No seat available|No license activation found for this co
 # finding about licensing.
 LV_LICENSING_REACHED_PATTERN='Licensing::|Requesting activation|Licensing method:'
 
-# The licence is bound to the machine that activated it, so a return from a
-# different container is refused no matter how many times it is retried. As a
-# verdict this is "not measured", not "failed" - but it is also the reason the
-# matrix may never activate and return as two separate commands (see
-# lv_classify's callers and the workflow's one-container cells).
+# The licence is bound to the machine ID that activated it, so a return from a
+# container with another one is refused no matter how many times it is retried.
+# As a verdict this is "not measured", not "failed".
 LV_MACHINE_BINDING_PATTERN="Machine bindings don't match"
 
 # lv_grant_pattern <method> -> a regex matching positive evidence that a seat

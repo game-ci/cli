@@ -20,12 +20,12 @@ echo "Licensing method: ${LICENSING_METHOD:-<none>}"
 # those known-transient signatures, so a genuine activation failure (bad
 # serial, expired license, etc.) still fails immediately.
 #
-# The 5 here is only a fallback: the CLI sets UNITY_LICENSE_RETRY_MAX_ATTEMPTS
-# from --licenseRetryMaxAttempts (default 5, see
+# The 12 here is only a fallback: the CLI sets UNITY_LICENSE_RETRY_MAX_ATTEMPTS
+# from --licenseRetryMaxAttempts (default 12, see
 # src/command-options/unity-options.ts), and that is what governs a real run.
 # Both agree so that a run outside the CLI - docker directly, say - retries the
 # same number of times as one inside it.
-UNITY_ACTIVATE_MAX_ATTEMPTS="${UNITY_LICENSE_RETRY_MAX_ATTEMPTS:-5}"
+UNITY_ACTIVATE_MAX_ATTEMPTS="${UNITY_LICENSE_RETRY_MAX_ATTEMPTS:-12}"
 UNITY_ACTIVATE_TRANSIENT_PATTERN='TimeoutPolicy did not complete|Access token is unavailable|entitlement groups and 0 free entitlements|License activation has failed|No valid Unity Editor license found|License is not active'
 
 # A machine-binding mismatch is permanent, not flaky: the .ulf is cryptographically
@@ -116,7 +116,6 @@ if [[ "$LICENSING_METHOD" == "file" ]]; then
     fi
 
     if [ "$ATTEMPT" -lt "$UNITY_ACTIVATE_MAX_ATTEMPTS" ] && grep -qE "$UNITY_ACTIVATE_TRANSIENT_PATTERN" "$ACTIVATE_LOG"; then
-      # Exponential backoff - see mac/steps/activate.sh's matching comment.
       UNITY_ACTIVATE_RETRY_DELAY="$(unity_license_retry_delay "$ATTEMPT")"
       unity_license_retry_notice "Unity activation" "$ATTEMPT" "$UNITY_ACTIVATE_MAX_ATTEMPTS" "$UNITY_ACTIVATE_RETRY_DELAY"
       sleep "$UNITY_ACTIVATE_RETRY_DELAY"
@@ -182,8 +181,7 @@ if [[ "$LICENSING_METHOD" == "file" ]]; then
       fi
 
       if [ "$ATTEMPT" -lt "$UNITY_ACTIVATE_MAX_ATTEMPTS" ] && grep -qE "$UNITY_ACTIVATE_TRANSIENT_PATTERN" "$ACTIVATE_LOG"; then
-        # Exponential backoff - see mac/steps/activate.sh's matching comment.
-        UNITY_ACTIVATE_RETRY_DELAY="$(unity_license_retry_delay "$ATTEMPT")"
+          UNITY_ACTIVATE_RETRY_DELAY="$(unity_license_retry_delay "$ATTEMPT")"
         unity_license_retry_notice "Personal activation" "$ATTEMPT" "$UNITY_ACTIVATE_MAX_ATTEMPTS" "$UNITY_ACTIVATE_RETRY_DELAY"
         sleep "$UNITY_ACTIVATE_RETRY_DELAY"
         continue
@@ -239,7 +237,6 @@ elif [[ "$LICENSING_METHOD" == "serial" ]]; then
     fi
 
     if [ "$ATTEMPT" -lt "$UNITY_ACTIVATE_MAX_ATTEMPTS" ] && grep -qE "$UNITY_ACTIVATE_TRANSIENT_PATTERN" "$ACTIVATE_LOG"; then
-      # Exponential backoff - see mac/steps/activate.sh's matching comment.
       UNITY_ACTIVATE_RETRY_DELAY="$(unity_license_retry_delay "$ATTEMPT")"
       unity_license_retry_notice "Unity activation" "$ATTEMPT" "$UNITY_ACTIVATE_MAX_ATTEMPTS" "$UNITY_ACTIVATE_RETRY_DELAY"
       sleep "$UNITY_ACTIVATE_RETRY_DELAY"
@@ -248,6 +245,9 @@ elif [[ "$LICENSING_METHOD" == "serial" ]]; then
 
     break
   done
+  if [ "$UNITY_EXIT_CODE" -ne 0 ]; then
+    explain_refused_login "$ACTIVATE_LOG"
+  fi
   rm -f "$ACTIVATE_LOG"
 
 elif [[ "$LICENSING_METHOD" == "floating" ]]; then
@@ -266,7 +266,6 @@ elif [[ "$LICENSING_METHOD" == "floating" ]]; then
     fi
 
     if [ "$ATTEMPT" -lt "$UNITY_ACTIVATE_MAX_ATTEMPTS" ] && grep -qE "$UNITY_ACTIVATE_TRANSIENT_PATTERN" "$ACTIVATE_LOG"; then
-      # Exponential backoff - see mac/steps/activate.sh's matching comment.
       UNITY_ACTIVATE_RETRY_DELAY="$(unity_license_retry_delay "$ATTEMPT")"
       unity_license_retry_notice "Floating license acquisition" "$ATTEMPT" "$UNITY_ACTIVATE_MAX_ATTEMPTS" "$UNITY_ACTIVATE_RETRY_DELAY"
       sleep "$UNITY_ACTIVATE_RETRY_DELAY"
@@ -282,7 +281,15 @@ elif [[ "$LICENSING_METHOD" == "floating" ]]; then
   FLOATING_LICENSE=$(sed -n 2p <<< "$PARSEDFILE")
   FLOATING_LICENSE_TIMEOUT=$(sed -n 4p <<< "$PARSEDFILE")
 
-  echo "Acquired floating license: \"$FLOATING_LICENSE\" with timeout $FLOATING_LICENSE_TIMEOUT"
+  if [ "$UNITY_EXIT_CODE" -eq 0 ]; then
+    echo "Acquired floating license: \"$(mask_floating_license "$FLOATING_LICENSE")\" with timeout $FLOATING_LICENSE_TIMEOUT"
+    if ! record_floating_license; then
+      UNITY_EXIT_CODE=1
+      abandon_floating_license license.txt
+    fi
+  else
+    abandon_floating_license license.txt
+  fi
 
 elif [[ "$LICENSING_METHOD" == "personal" ]]; then
   #
@@ -436,7 +443,6 @@ elif [[ "$LICENSING_METHOD" == "personal" ]]; then
     fi
 
     if [ "$ATTEMPT" -lt "$UNITY_ACTIVATE_MAX_ATTEMPTS" ] && grep -qE "$UNITY_ACTIVATE_TRANSIENT_PATTERN" "$ACTIVATE_LOG"; then
-      # Exponential backoff - see mac/steps/activate.sh's matching comment.
       UNITY_ACTIVATE_RETRY_DELAY="$(unity_license_retry_delay "$ATTEMPT")"
       unity_license_retry_notice "Personal activation" "$ATTEMPT" "$UNITY_ACTIVATE_MAX_ATTEMPTS" "$UNITY_ACTIVATE_RETRY_DELAY"
       sleep "$UNITY_ACTIVATE_RETRY_DELAY"

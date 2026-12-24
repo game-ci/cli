@@ -23,14 +23,15 @@ return_license_once() {
 
 # RETURN_LICENSE_ONLY=true (used by `game-ci return-license`) is the counterpart
 # to ACTIVATE_ONLY below: it releases a seat left active by an earlier
-# `game-ci activate` and stops.
+# `game-ci activate` and stops. Returning is the whole job here, so it fails
+# when that failed.
 if [ "$RETURN_LICENSE_ONLY" = "true" ]; then
   ACTIVATE_LICENSE_PATH="$ACTION_FOLDER/BlankProject"
   mkdir -p "$ACTIVATE_LICENSE_PATH"
 
   return_license_once
   rm -r "$ACTIVATE_LICENSE_PATH"
-  exit 0
+  exit "$RETURN_EXIT_CODE"
 fi
 
 #

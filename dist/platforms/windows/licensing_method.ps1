@@ -42,20 +42,89 @@
 #
 $UnityLicenseRetryDelaySecondsDefault = 20
 
-# Seconds to wait after a failed attempt, doubling each time: 20, 40, 80, 160.
+# Seconds to wait after a failed attempt: 20, then 40 each time, half to one and
+# a half times that.
+#
+# Unity accepts about 10 logins a minute per account, and every activation and
+# every return is one, so the jobs of a large matrix mostly fail because they
+# compete for logins (game-ci/cli#362). A job that waits long misses its turn to
+# jobs that have only just started, hence the cap. Jobs that failed together
+# should not try again together, hence the spread.
+#
 # Override UNITY_LICENSE_RETRY_DELAY_SECONDS to widen or narrow the whole window
 # without editing anything here.
 function Get-UnityLicenseRetryDelay {
   param([int]$Attempt)
 
   $Base = if ($Env:UNITY_LICENSE_RETRY_DELAY_SECONDS) { [int]$Env:UNITY_LICENSE_RETRY_DELAY_SECONDS } else { $UnityLicenseRetryDelaySecondsDefault }
-  return [int]($Base * [math]::Pow(2, $Attempt - 1))
+  $Delay = if ($Attempt -gt 1) { $Base * 2 } else { $Base }
+  return [int][Math]::Floor($Delay / 2) + (Get-Random -Minimum 0 -Maximum ($Delay + 1))
 }
 
 function Write-UnityLicenseRetryNotice {
   param([string]$What, [int]$Attempt, [int]$Max, [int]$Delay)
 
   Write-Host "::warning::$What hit a known-transient Unity licensing error (attempt $Attempt of $Max). This is normally a temporary problem at Unity's end rather than anything wrong with your project or credentials, so it will retry in ${Delay}s."
+}
+
+# Says why every login was refused, which Unity's own output does not. Twin of
+# explain_refused_login in ubuntu/steps/licensing_method.sh.
+function Write-RefusedLoginHelp {
+  param([string]$LogText)
+
+  if ($LogText -notmatch '/api/login", HTTP error code 401') { return }
+
+  Write-Host '::error::Unity refused the login (HTTP error code 401). If other jobs use this Unity account at the same time, they are the likely cause: Unity accepts about 10 logins a minute per account, and every activation and every return is one. Run fewer jobs at once (max-parallel), or raise --licenseRetryMaxAttempts. If this job runs alone, check UNITY_EMAIL and UNITY_PASSWORD.'
+}
+
+#
+# Floating lease ids. Twins of the functions in ubuntu/steps/licensing_method.sh:
+# a log only gets the first group of an id, as whoever has all of it may be able
+# to hand the lease back while it is in use.
+#
+function Get-MaskedFloatingLicense {
+  param([string]$License)
+
+  if ($License.Length -gt 16) { return "$($License.Substring(0, 8))***" }
+  if ($License) { return '***' }
+  return ''
+}
+
+# Twin of abandon_floating_license: reports an acquisition that failed, and
+# hands back the lease the server may have granted before it did.
+function Undo-FloatingLicense {
+  param([string]$ClientPath, [string]$Output)
+
+  $License = $global:FLOATING_LICENSE
+  if (-not $License) {
+    Write-Host $Output
+    return
+  }
+
+  $Masked = Get-MaskedFloatingLicense $License
+  Write-Host $Output.Replace($License, $Masked)
+  Write-Host 'The server granted a lease before the activation failed; returning it.'
+  & $ClientPath --return-floating $License 2>&1 | ForEach-Object { ([string]$_).Replace($License, $Masked) } | Out-Host
+  $global:FLOATING_LICENSE = ''
+}
+
+# Twin of record_floating_license: keeps the lease for a later `game-ci
+# return-license`, as an empty file named after its id. The CLI sets
+# FLOATING_LEASES_DIR only when it activates without building. Returns whether
+# the lease is safe to leave active.
+function Save-FloatingLicense {
+  param([string]$License)
+
+  if (-not $Env:FLOATING_LEASES_DIR) { return $true }
+
+  try {
+    if (-not $License) { throw 'the client printed no license id' }
+    [IO.File]::WriteAllText((Join-Path $Env:FLOATING_LEASES_DIR $License), '')
+    return $true
+  } catch {
+    Write-Host "::error::Could not record the floating license, so 'game-ci return-license' would not be able to return it."
+    return $false
+  }
 }
 
 function Get-UnityLicensingMethod {

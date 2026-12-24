@@ -3,6 +3,66 @@
 # live in ../licensing_method.ps1 - see runsteps.ps1's doc comment for why the
 # two sets exist.
 
+# Says why every login was refused, which Unity's own output does not. Twin of
+# explain_refused_login in ubuntu/steps/licensing_method.sh.
+function Write-RefusedLoginHelp {
+  param([string]$LogText)
+
+  if ($LogText -notmatch '/api/login", HTTP error code 401') { return }
+
+  Write-Host '::error::Unity refused the login (HTTP error code 401). If other jobs use this Unity account at the same time, they are the likely cause: Unity accepts about 10 logins a minute per account, and every activation and every return is one. Run fewer jobs at once (max-parallel), or raise --licenseRetryMaxAttempts. If this job runs alone, check UNITY_EMAIL and UNITY_PASSWORD.'
+}
+
+#
+# Floating lease ids. Twins of the functions in ubuntu/steps/licensing_method.sh:
+# a log only gets the first group of an id, as whoever has all of it may be able
+# to hand the lease back while it is in use.
+#
+function Get-MaskedFloatingLicense {
+  param([string]$License)
+
+  if ($License.Length -gt 16) { return "$($License.Substring(0, 8))***" }
+  if ($License) { return '***' }
+  return ''
+}
+
+# Twin of abandon_floating_license: reports an acquisition that failed, and
+# hands back the lease the server may have granted before it did.
+function Undo-FloatingLicense {
+  param([string]$ClientPath, [string]$Output)
+
+  $License = $global:FLOATING_LICENSE
+  if (-not $License) {
+    Write-Host $Output
+    return
+  }
+
+  $Masked = Get-MaskedFloatingLicense $License
+  Write-Host $Output.Replace($License, $Masked)
+  Write-Host 'The server granted a lease before the activation failed; returning it.'
+  & $ClientPath --return-floating $License 2>&1 | ForEach-Object { ([string]$_).Replace($License, $Masked) } | Out-Host
+  $global:FLOATING_LICENSE = ''
+}
+
+# Twin of record_floating_license: keeps the lease for a later `game-ci
+# return-license`, as an empty file named after its id. The CLI sets
+# FLOATING_LEASES_DIR only when it activates without building. Returns whether
+# the lease is safe to leave active.
+function Save-FloatingLicense {
+  param([string]$License)
+
+  if (-not $Env:FLOATING_LEASES_DIR) { return $true }
+
+  try {
+    if (-not $License) { throw 'the client printed no license id' }
+    [IO.File]::WriteAllText((Join-Path $Env:FLOATING_LEASES_DIR $License), '')
+    return $true
+  } catch {
+    Write-Host "::error::Could not record the floating license, so 'game-ci return-license' would not be able to return it."
+    return $false
+  }
+}
+
 #
 # Resolves which activation strategy the license steps should take.
 #

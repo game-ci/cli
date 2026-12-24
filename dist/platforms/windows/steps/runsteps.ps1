@@ -50,11 +50,11 @@ function Invoke-ReturnLicenseOnce {
 # RETURN_LICENSE_ONLY=true (used by `game-ci return-license`, see game-ci/cli's
 # ReturnLicenseCommand) is the counterpart to ACTIVATE_ONLY below: it releases
 # a seat left active by an earlier `game-ci activate` and stops. No activation,
-# no build.
+# no build. Returning is the whole job here, so it fails when that failed.
 if ($Env:RETURN_LICENSE_ONLY -eq 'true') {
   Invoke-ReturnLicenseOnce
   Remove-Item -Recurse -Force $Env:ACTIVATE_LICENSE_PATH -ErrorAction SilentlyContinue
-  exit 0
+  exit $global:UNITY_LICENSE_RETURN_EXIT_CODE
 }
 
 if ($Env:SKIP_ACTIVATION -ne 'true') {

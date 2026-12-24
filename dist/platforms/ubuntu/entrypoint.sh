@@ -1,15 +1,6 @@
 #!/usr/bin/env bash
 
-#
-# Ensure machine ID is randomized for personal license activation, to avoid
-# machine-binding collisions between concurrent runner containers sharing a
-# host (see game-ci/cli#65, item 4).
-#
-
-if [[ "$UNITY_SERIAL" = F* ]]; then
-  echo "Randomizing machine ID for personal license activation"
-  dbus-uuidgen > /etc/machine-id && mkdir -p /var/lib/dbus/ && ln -sf /etc/machine-id /var/lib/dbus/machine-id
-fi
+source /steps/randomize_machine_id.sh
 
 #
 # Prepare Android SDK, if needed - done here (before any RUN_AS_HOST_USER
