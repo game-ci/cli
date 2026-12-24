@@ -1,0 +1,18 @@
+# Provenance: reported from game-ci CI on Unity 6000.x, personal method, the
+# licensing-client route. Intermittent: about 1 job in 150, never twice in a
+# row, and the same job passed when run again. Trimmed to the licensing lines;
+# the Seat ID's account part is redacted.
+#
+# Same last line as 2020.3.49f1-personal-client-route-no-seat.log, different
+# failure. There, Unity assigned nothing ("No seat available", no ASSIGN_SEAT)
+# and failing at once is right. Here the seat WAS assigned and only the
+# entitlement licence file is missing, which clears on a retry. A check that
+# looks only at "No license activation found for this computer" cannot tell
+# the two apart. This one has to be retried, not failed.
+Licensing method: personal
+Requesting activation (personal license via Unity account)
+Activation processed successfully.
+Seat ID: <redacted>-UnityPersonal
+Status: [200] ASSIGN_SEAT
+Trying to update entitlement license file ...
+No license activation found for this computer. (UnityEntitlementLicense.xml)

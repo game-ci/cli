@@ -223,3 +223,30 @@ function Write-PersonalActivationFailureHelp {
 
   return $false
 }
+
+#
+# Classifies a licensing-client personal activation that exited 0. The PowerShell
+# twin of unity_personal_client_outcome in ubuntu/steps/licensing_method.sh -
+# see that comment for the two logs it tells apart.
+#
+# The client exits 0 when it has *processed* the request, not when it has been
+# given a seat. Takes ONE attempt's output and returns one of:
+#
+#   ok                    - nothing in the log says the activation fell short.
+#   no-seat               - Unity processed the request and assigned no seat
+#                           (2020.3.49f1's client 1.12.1). Fail now.
+#   license-file-missing  - Unity assigned a seat ("Status: [200] ASSIGN_SEAT")
+#                           but did not write the entitlement licence file
+#                           (6000.x, intermittent). Transient: retry.
+#
+function Get-UnityPersonalClientOutcome {
+  param([string]$LogText)
+
+  if ($LogText -notmatch '(?i)No seat available|No license activation found for this computer') {
+    return 'ok'
+  }
+  if ($LogText -cmatch 'ASSIGN_SEAT' -and $LogText -notmatch '(?i)No seat available') {
+    return 'license-file-missing'
+  }
+  return 'no-seat'
+}

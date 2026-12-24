@@ -1204,6 +1204,156 @@ check "and names the limit on logins" "$OUT" "::error::Unity refused the login (
 refute "which another failure does not" "$(refused_activation STUB_OUTPUT='License is not active')" "refused the login"
 
 echo
+echo "Seat assigned, licence file missing"
+# Unity 6000.x sometimes assigns the seat and then fails to write the
+# entitlement licence file, printing the same "No license activation found for
+# this computer" line that 2020.3.49f1's client prints when it assigned nothing.
+# The first is transient (the same job passes when run again), the second is
+# not. The guard that tells them apart used to run after the retry loop, so
+# neither could be retried. Logs are the fixtures under
+# scripts/fixtures/licensing; the stub plays them back one per call.
+FIXTURES="$REPO_ROOT/scripts/fixtures/licensing"
+MISSING_FIXTURE="$FIXTURES/6000.x-personal-client-route-seat-assigned-license-file-missing.log"
+GRANTED_FIXTURE="$FIXTURES/personal-client-route-seat-assigned.log"
+NO_SEAT_FIXTURE="$FIXTURES/2020.3.49f1-personal-client-route-no-seat.log"
+
+# The "granted" cases pass on an empty log too (no failure line means ok), so
+# they only mean something if the fixture really records an assignment.
+check "the granted fixture records a seat assignment" \
+  "$(grep -v '^#' "$GRANTED_FIXTURE" 2>/dev/null)" "Status: [200] ASSIGN_SEAT"
+check "and so does the licence-file-missing one" \
+  "$(grep -v '^#' "$MISSING_FIXTURE" 2>/dev/null)" "Status: [200] ASSIGN_SEAT"
+
+cat > "$WORK/Unity.Licensing.Client" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = "--help" ]; then
+  echo "  --include-personal (Default: false) Include personal license"
+  exit 0
+fi
+echo "CLIENT $*" >> "$ARGV_LOG"
+# STUB_LOG_SEQUENCE is a newline-separated list of fixture paths (newlines, so
+# a checkout path with spaces stays one argument): call N prints
+# fixture N (the last one once the list runs out), minus its '#' header. Every
+# call exits 0, as the real client does for both failures under test.
+call="$(grep -c '^CLIENT' "$ARGV_LOG")"
+IFS=$'\n'
+set -f
+set -- $STUB_LOG_SEQUENCE
+[ "$call" -gt "$#" ] && call="$#"
+grep -v '^#' "${!call}"
+exit 0
+STUB
+chmod +x "$WORK/Unity.Licensing.Client"
+
+# Both bash platforms share the logic: mac/steps is the same code under
+# different variable names, so it is run rather than trusted to match.
+for PLATFORM in ubuntu mac; do
+  PLATFORM_STEPS="$REPO_ROOT/dist/platforms/$PLATFORM/steps"
+
+  # Missing once, then granted: retried, and passes.
+  : > "$ARGV_LOG"
+  OUT=$(run_step UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
+    UNITY_LICENSE_RETRY_MAX_ATTEMPTS=3 UNITY_LICENSE_RETRY_DELAY_SECONDS=0 \
+    STEPS_DIR="$PLATFORM_STEPS" STUB_LOG_SEQUENCE="$MISSING_FIXTURE"$'\n'"$GRANTED_FIXTURE" \
+    bash -c 'source "$STEPS_DIR/activate.sh"' 2>&1)
+  STATUS=$?
+  check "$PLATFORM: a missing licence file after ASSIGN_SEAT is retried" "$OUT" \
+    "::warning::Personal activation hit a known-transient Unity licensing error (attempt 1 of 3)"
+  check_eq "$PLATFORM: and the client runs again" "$(grep -c '^CLIENT' "$ARGV_LOG")" "2"
+  check "$PLATFORM: and the retry succeeds" "$OUT" "Activation complete."
+  check_eq "$PLATFORM: with a zero exit status" "$STATUS" "0"
+  refute "$PLATFORM: and the failed attempt is not reported as a failure" "$OUT" "assigned no seat"
+
+  # Missing every time: fails after the last attempt, with the same error.
+  : > "$ARGV_LOG"
+  OUT=$(run_step UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
+    UNITY_LICENSE_RETRY_MAX_ATTEMPTS=3 UNITY_LICENSE_RETRY_DELAY_SECONDS=0 \
+    STEPS_DIR="$PLATFORM_STEPS" STUB_LOG_SEQUENCE="$MISSING_FIXTURE" \
+    bash -c 'source "$STEPS_DIR/activate.sh"' 2>&1)
+  STATUS=$?
+  check_eq "$PLATFORM: a licence file missing every time uses every attempt" \
+    "$(grep -c '^CLIENT' "$ARGV_LOG")" "3"
+  refute "$PLATFORM: and announces no attempt it will not make" "$OUT" "(attempt 3 of 3)"
+  check "$PLATFORM: then fails with the same error as before" "$OUT" \
+    "##[error] Unity processed the activation request but assigned no seat."
+  check "$PLATFORM: and the same advice" "$OUT" \
+    "check https://id.unity.com for seats already in use elsewhere."
+  check "$PLATFORM: and still explains the failure" "$OUT" \
+    "Unity did not grant a Personal seat for this editor version"
+  refute "$PLATFORM: and does not report success" "$OUT" "Activation complete."
+  check_failed "$PLATFORM: and exits non-zero" "$STATUS"
+
+  # No seat at all (2020.3.49f1): fails on the first attempt, no retry.
+  : > "$ARGV_LOG"
+  OUT=$(run_step UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
+    UNITY_LICENSE_RETRY_MAX_ATTEMPTS=3 UNITY_LICENSE_RETRY_DELAY_SECONDS=0 \
+    STEPS_DIR="$PLATFORM_STEPS" STUB_LOG_SEQUENCE="$NO_SEAT_FIXTURE"$'\n'"$GRANTED_FIXTURE" \
+    bash -c 'source "$STEPS_DIR/activate.sh"' 2>&1)
+  STATUS=$?
+  check_eq "$PLATFORM: no seat assigned is not retried" "$(grep -c '^CLIENT' "$ARGV_LOG")" "1"
+  refute "$PLATFORM: and announces no retry" "$OUT" "known-transient"
+  check "$PLATFORM: and fails with the no-seat error" "$OUT" \
+    "##[error] Unity processed the activation request but assigned no seat."
+  check_failed "$PLATFORM: and exits non-zero" "$STATUS"
+done
+
+# The .ulf fallback uses the same client call and the same guard, so it gets the
+# same retry. The editor refuses the .ulf on machine bindings, which is what
+# sends the run down the fallback.
+cat > "$WORK/unity-editor" <<'STUB'
+#!/usr/bin/env bash
+echo "EDITOR $*" >> "$ARGV_LOG"
+echo "[Licensing::Client] Error: Code 400 while processing request (status: Machine bindings don't match)"
+exit 1
+STUB
+chmod +x "$WORK/unity-editor"
+
+# mac/steps/activate.sh runs the editor at its Unity Hub path rather than from
+# PATH, so a function with that absolute name stands in for it: bash allows
+# slashes in function names, and a function wins over the (absent) file.
+MAC_EDITOR_SHIM='function /Applications/Unity/Hub/Editor/stub/Unity.app/Contents/MacOS/Unity { unity-editor "$@"; }'
+
+for PLATFORM in ubuntu mac; do
+  PLATFORM_STEPS="$REPO_ROOT/dist/platforms/$PLATFORM/steps"
+  SHIM=""
+  [ "$PLATFORM" = mac ] && SHIM="$MAC_EDITOR_SHIM"
+
+  : > "$ARGV_LOG"
+  OUT=$(run_step UNITY_LICENSE="<License/>" UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
+    UNITY_LICENSE_RETRY_MAX_ATTEMPTS=3 UNITY_LICENSE_RETRY_DELAY_SECONDS=0 UNITY_VERSION=stub \
+    STEPS_DIR="$PLATFORM_STEPS" STUB_LOG_SEQUENCE="$MISSING_FIXTURE"$'\n'"$GRANTED_FIXTURE" \
+    bash -c "$SHIM"'
+source "$STEPS_DIR/activate.sh"' 2>&1)
+  check "$PLATFORM: the .ulf fallback falls back as before" "$OUT" "falling back to activating with the Unity account"
+  check_eq "$PLATFORM: after the editor refused the .ulf" "$(grep -c '^EDITOR' "$ARGV_LOG")" "1"
+  check "$PLATFORM: and retries a missing licence file" "$OUT" "(attempt 1 of 3)"
+  check_eq "$PLATFORM: and the client runs again" "$(grep -c '^CLIENT' "$ARGV_LOG")" "2"
+  check "$PLATFORM: and succeeds" "$OUT" "Activation complete."
+
+  : > "$ARGV_LOG"
+  OUT=$(run_step UNITY_LICENSE="<License/>" UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
+    UNITY_LICENSE_RETRY_MAX_ATTEMPTS=3 UNITY_LICENSE_RETRY_DELAY_SECONDS=0 UNITY_VERSION=stub \
+    STEPS_DIR="$PLATFORM_STEPS" STUB_LOG_SEQUENCE="$NO_SEAT_FIXTURE" \
+    bash -c "$SHIM"'
+source "$STEPS_DIR/activate.sh"' 2>&1)
+  STATUS=$?
+  check_eq "$PLATFORM: the .ulf fallback does not retry no seat at all" "$(grep -c '^CLIENT' "$ARGV_LOG")" "1"
+  check "$PLATFORM: and fails with its own error" "$OUT" "The fallback processed the activation request but assigned no seat."
+  check_failed "$PLATFORM: and exits non-zero" "$STATUS"
+done
+
+# The classifier itself, against each fixture's log lines. The '#' headers are
+# stripped first: they describe the failure in Unity's own words, so they
+# contain the very strings being classified.
+for CASE in "$MISSING_FIXTURE|license-file-missing" "$NO_SEAT_FIXTURE|no-seat" "$GRANTED_FIXTURE|ok"; do
+  CASE_LOG="$WORK/$(basename "${CASE%%|*}")"
+  grep -v '^#' "${CASE%%|*}" > "$CASE_LOG"
+  check_eq "unity_personal_client_outcome: $(basename "$CASE_LOG")" \
+    "$(run_step bash -c 'source "$STEPS_DIR/licensing_method.sh" >/dev/null 2>&1; unity_personal_client_outcome "$1"' _ "$CASE_LOG")" \
+    "${CASE##*|}"
+done
+
+echo
 if [ "$FAIL" -gt 0 ]; then
   echo "Licensing step tests: $PASS passed, $FAIL FAILED"
   exit 1

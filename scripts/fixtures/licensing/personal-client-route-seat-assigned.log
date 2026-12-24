@@ -1,0 +1,14 @@
+# Provenance: the first lines of
+# 6000.x-personal-client-route-seat-assigned-license-file-missing.log, verbatim,
+# up to and including the seat assignment, with the failed licence-file update
+# that follows it removed. The lines a real successful run prints after the
+# assignment were not captured, so this fixture does not invent them.
+#
+# Used as the attempt that succeeds after a retry. Activation scripts accept
+# it because nothing in it says the activation fell short. The verdict grader
+# passes it because of the ASSIGN_SEAT line.
+Licensing method: personal
+Requesting activation (personal license via Unity account)
+Activation processed successfully.
+Seat ID: <redacted>-UnityPersonal
+Status: [200] ASSIGN_SEAT

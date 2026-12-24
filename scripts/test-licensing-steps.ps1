@@ -253,5 +253,164 @@ CheckContains "and which attempt this is" $notice '(attempt 2 of 5)'
 CheckContains "and that it is not the user's fault" $notice "rather than anything wrong with your project or credentials"
 CheckContains "and how long until it tries again" $notice 'retry in 40s'
 Write-Host ""
+Write-Host "Seat assigned, licence file missing"
+# Unity 6000.x sometimes assigns the seat and then fails to write the
+# entitlement licence file, printing the same "No license activation found for
+# this computer" line that 2020.3.49f1's client prints when it assigned nothing.
+# The first is transient and retried, the second fails at once. See
+# unity_personal_client_outcome in dist/platforms/ubuntu/steps/licensing_method.sh.
+$fixtures = Join-Path $repoRoot 'scripts/fixtures/licensing'
+$missingFixture = Join-Path $fixtures '6000.x-personal-client-route-seat-assigned-license-file-missing.log'
+$grantedFixture = Join-Path $fixtures 'personal-client-route-seat-assigned.log'
+$noSeatFixture = Join-Path $fixtures '2020.3.49f1-personal-client-route-no-seat.log'
+
+# The fixtures' '#' headers describe the failure in Unity's own words, so they
+# contain the strings being classified - only the log lines are fed in.
+function Get-FixtureLog {
+  param([string]$Path)
+  return ((Get-Content $Path | Where-Object { $_ -notmatch '^#' }) -join "`n")
+}
+
+foreach ($set in @(
+    @{ Name = 'container'; Script = $containerScript },
+    @{ Name = 'steps'; Script = $stepsScript }
+  )) {
+  foreach ($case in @(
+      @{ Fixture = $missingFixture; Expected = 'license-file-missing' },
+      @{ Fixture = $noSeatFixture; Expected = 'no-seat' },
+      @{ Fixture = $grantedFixture; Expected = 'ok' }
+    )) {
+    $logFile = Join-Path ([IO.Path]::GetTempPath()) "outcome-$PID.log"
+    Set-Content -Path $logFile -Value (Get-FixtureLog $case.Fixture)
+    $outcome = LastLine (RunMethod $set.Script "Get-UnityPersonalClientOutcome -LogText (Get-Content -Raw '$logFile')")
+    Check "$($set.Name): Get-UnityPersonalClientOutcome classifies $(Split-Path -Leaf $case.Fixture)" $outcome $case.Expected
+    Remove-Item -Force $logFile
+  }
+}
+
+# The activation scripts themselves, run on this pwsh against a stub client
+# that plays back one fixture per call (the last once the list runs out) and
+# always exits 0, as the real client does for both failures under test.
+#
+# The stub is a bash script, so this part runs on Linux and macOS pwsh only (CI
+# runs it on ubuntu-latest). On Windows it is skipped and the classifier cases
+# above still run, so the suite stays usable there.
+if ($IsWindows) {
+  Write-Host '  SKIP activation script cases: the stub client needs bash (non-Windows pwsh)'
+} else {
+$activateWork = Join-Path ([IO.Path]::GetTempPath()) "licensing-activate-$PID"
+$unityRoot = Join-Path $activateWork 'unity'
+$clientDir = Join-Path $unityRoot 'Editor/Data/Resources/Licensing/Client'
+New-Item -ItemType Directory -Force -Path $clientDir | Out-Null
+$clientStub = Join-Path $clientDir 'Unity.Licensing.Client.exe'
+Set-Content -Path $clientStub -Value @'
+#!/usr/bin/env bash
+if [ "$1" = "--help" ]; then
+  echo "  --include-personal (Default: false) Include personal license"
+  exit 0
+fi
+echo "CLIENT $*" >> "$ARGV_LOG"
+call="$(grep -c '^CLIENT' "$ARGV_LOG")"
+# Newline-separated, so a checkout path with spaces stays one argument.
+IFS=$'\n'
+set -f
+set -- $STUB_LOG_SEQUENCE
+[ "$call" -gt "$#" ] && call="$#"
+grep -v '^#' "${!call}"
+exit 0
+'@
+chmod +x $clientStub
+# steps/activate.ps1 resolves the editor before it picks a strategy, so one has
+# to exist even though the personal route never runs it.
+Set-Content -Path (Join-Path $unityRoot 'Editor/Unity.exe') -Value "#!/usr/bin/env bash`nexit 1"
+chmod +x (Join-Path $unityRoot 'Editor/Unity.exe')
+$activateDir = Join-Path $activateWork 'activate'
+New-Item -ItemType Directory -Force -Path $activateDir | Out-Null
+$argvLog = Join-Path $activateWork 'argv.log'
+
+function Invoke-Activate {
+  param([string]$Script, [string]$Sequence)
+  Clear-LicenseEnv
+  Set-Content -Path $argvLog -Value $null
+  $Env:UNITY_EMAIL = 'ci@example.com'; $Env:UNITY_PASSWORD = 'pw123456'
+  $Env:UNITY_LICENSE_RETRY_MAX_ATTEMPTS = '3'; $Env:UNITY_LICENSE_RETRY_DELAY_SECONDS = '0'
+  $Env:UNITY_PATH = $unityRoot; $Env:ACTIVATE_LICENSE_PATH = $activateDir
+  $Env:ARGV_LOG = $argvLog; $Env:STUB_LOG_SEQUENCE = $Sequence
+  $out = & pwsh -NoProfile -File $Script 2>&1
+  $status = $LASTEXITCODE
+  $calls = @(Get-Content $argvLog | Where-Object { $_ -like 'CLIENT*' }).Count
+  Clear-LicenseEnv
+  foreach ($name in 'UNITY_PATH', 'ACTIVATE_LICENSE_PATH', 'ARGV_LOG', 'STUB_LOG_SEQUENCE') {
+    Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+  }
+  return @{ Output = ($out | Out-String); Status = $status; Calls = $calls }
+}
+
+foreach ($set in @(
+    @{ Name = 'container'; Script = (Join-Path $repoRoot 'dist/platforms/windows/activate.ps1') },
+    @{ Name = 'steps'; Script = (Join-Path $repoRoot 'dist/platforms/windows/steps/activate.ps1') }
+  )) {
+  $name = $set.Name
+
+  $r = Invoke-Activate $set.Script "$missingFixture`n$grantedFixture"
+  CheckContains "$name`: a missing licence file after ASSIGN_SEAT is retried" $r.Output `
+    '::warning::Personal activation hit a known-transient Unity licensing error (attempt 1 of 3)'
+  Check "$name`: and the client runs again" $r.Calls 2
+  CheckContains "$name`: and the retry succeeds" $r.Output 'Activation complete.'
+  Check "$name`: with a zero exit status" $r.Status 0
+
+  $r = Invoke-Activate $set.Script "$missingFixture"
+  Check "$name`: a licence file missing every time uses every attempt" $r.Calls 3
+  CheckNotContains "$name`: and announces no attempt it will not make" $r.Output '(attempt 3 of 3)'
+  CheckContains "$name`: then fails with the same error as before" $r.Output `
+    'Unity processed the activation request but assigned no seat.'
+  CheckNotContains "$name`: and does not report success" $r.Output 'Activation complete.'
+  Check "$name`: and exits non-zero" ($r.Status -ne 0) $true
+
+  # Also the container set's regression: its guard used to read a variable the
+  # script never set, so this run reported success.
+  $r = Invoke-Activate $set.Script "$noSeatFixture`n$grantedFixture"
+  Check "$name`: no seat assigned is not retried" $r.Calls 1
+  CheckNotContains "$name`: and announces no retry" $r.Output 'known-transient'
+  CheckContains "$name`: and fails with the no-seat error" $r.Output `
+    'Unity processed the activation request but assigned no seat.'
+  Check "$name`: and exits non-zero" ($r.Status -ne 0) $true
+}
+
+# The container set's .ulf fallback: a machine-binding mismatch falls back to
+# the account, and entrypoint.ps1 returns the licence in a finally block even
+# when activation failed. A seat assigned without a licence file must still
+# leave the marker that makes that return step release it.
+$unityExe = Join-Path $unityRoot 'Editor/Unity.exe'
+Set-Content -Path $unityExe -Value "#!/usr/bin/env bash`necho `"Machine bindings don't match`"`nexit 1"
+chmod +x $unityExe
+$containerActivate = Join-Path $repoRoot 'dist/platforms/windows/activate.ps1'
+foreach ($case in @(
+    @{ Sequence = "$missingFixture"; Expected = 'personal'; What = 'a seat assigned on every attempt but never usable' },
+    @{ Sequence = "$noSeatFixture"; Expected = ''; What = 'no seat assigned' }
+  )) {
+  Clear-LicenseEnv
+  Set-Content -Path $argvLog -Value $null
+  $Env:UNITY_LICENSE = '<License/>'
+  $Env:UNITY_EMAIL = 'ci@example.com'; $Env:UNITY_PASSWORD = 'pw123456'
+  $Env:UNITY_LICENSE_RETRY_MAX_ATTEMPTS = '2'; $Env:UNITY_LICENSE_RETRY_DELAY_SECONDS = '0'
+  $Env:UNITY_PATH = $unityRoot; $Env:ACTIVATE_LICENSE_PATH = $activateDir
+  $Env:ARGV_LOG = $argvLog; $Env:STUB_LOG_SEQUENCE = $case.Sequence
+  $out = & pwsh -NoProfile -Command "& '$containerActivate' *> `$null; Write-Output `"MARKER=`$Env:GAME_CI_ACTIVATED_VIA`"" 2>&1
+  Clear-LicenseEnv
+  foreach ($name in 'UNITY_PATH', 'ACTIVATE_LICENSE_PATH', 'ARGV_LOG', 'STUB_LOG_SEQUENCE') {
+    Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+  }
+  Check "container: a failed .ulf fallback after $($case.What) leaves GAME_CI_ACTIVATED_VIA='$($case.Expected)'" `
+    (LastLine (($out | Out-String).Trim())) "MARKER=$($case.Expected)"
+}
+
+Remove-Item -Recurse -Force $activateWork
+}
+
+Write-Host ""
 Write-Host "Licensing step tests (PowerShell): $script:pass passed, $script:fail failed"
 if ($script:fail -gt 0) { exit 1 }
+# Explicit, because CI's pwsh wrapper exits with $LASTEXITCODE - the status of
+# the last native command, which above is an activation that is meant to fail.
+exit 0

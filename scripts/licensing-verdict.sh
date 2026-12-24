@@ -105,6 +105,38 @@ lv_return_nothing_held_pattern() {
     head -n 1
 }
 
+# Where one activation attempt's output ends: the script's own summary lines,
+# or the retry notice it prints before trying again (unity_license_retry_notice).
+LV_ATTEMPT_END_PATTERN='Activation complete\.|Unclassified error occured|known-transient Unity licensing error'
+
+# The licence-file failure 6000.x prints after it has assigned a seat. See
+# unity_personal_client_outcome in dist/platforms/ubuntu/steps/licensing_method.sh.
+LV_LICENCE_FILE_MISSING='No license activation found for this computer'
+
+# lv_grant_overturned <log> <grant-pattern> -> status 0 when the LAST grant
+# line is followed, in the same attempt, by Unity saying it wrote no licence.
+#
+# A seat assignment is positive evidence only if the attempt it belongs to
+# finished. Unity 6000.x sometimes prints "Status: [200] ASSIGN_SEAT" and then
+# "No license activation found for this computer" (fixture
+# 6000.x-personal-client-route-seat-assigned-license-file-missing.log), and the
+# activation script retries it. A run where a retry went on to succeed has a
+# later, clean grant, so only the last one is judged. A run that ran out of
+# attempts has only overturned grants and must not pass.
+lv_grant_overturned() {
+  local log="$1" pattern="$2" last
+
+  last="$(grep -nE "$pattern" "$log" | tail -n 1 | cut -d: -f1)"
+  [ -n "$last" ] || return 1
+
+  awk -v start="$last" -v end="$LV_ATTEMPT_END_PATTERN" -v missing="$LV_LICENCE_FILE_MISSING" '
+    NR <= start { next }
+    $0 ~ end { exit }
+    index($0, missing) { found = 1; exit }
+    END { exit !found }
+  ' "$log"
+}
+
 # lv_grant_verdict <method> <log> -> pass | fail:no-licence | fail:no-grant-evidence | unknown:never-reached-unity
 lv_grant_verdict() {
   local method="$1" log="$2" pattern
@@ -118,7 +150,11 @@ lv_grant_verdict() {
 
   pattern="$(lv_grant_pattern "$method" || true)"
   if [ -n "$pattern" ] && grep -qE "$pattern" "$log"; then
-    printf '%s' 'pass'
+    if lv_grant_overturned "$log" "$pattern"; then
+      printf '%s' 'fail:no-licence'
+    else
+      printf '%s' 'pass'
+    fi
     return 0
   fi
 
@@ -177,10 +213,22 @@ lv_return_verdict() {
 # uses, because activating and returning as two commands is not something a
 # user can do either.
 lv_roundtrip_verdict() {
-  local method="$1" log="$2" grant_verdict return_verdict
+  local method="$1" log="$2" grant_verdict return_verdict pattern seat_assigned=false
 
   grant_verdict="$(lv_grant_verdict "$method" "$log")"
   return_verdict="$(lv_return_verdict "$log")"
+
+  # Whether Unity took a seat is a separate question from whether activation
+  # ended usable: 6000.x can assign one and then fail to write the licence file
+  # (lv_grant_overturned), which fails the grant but still owes a return.
+  if [ "$grant_verdict" = 'pass' ]; then
+    seat_assigned=true
+  elif [ "$grant_verdict" = 'fail:no-licence' ]; then
+    pattern="$(lv_grant_pattern "$method" || true)"
+    if [ -n "$pattern" ] && grep -qE "$pattern" "$log"; then
+      seat_assigned=true
+    fi
+  fi
 
   if [ "$grant_verdict" = 'pass' ] && [ "$return_verdict" = 'pass' ]; then
     printf '%s' 'pass'
@@ -191,7 +239,7 @@ lv_roundtrip_verdict() {
   # it degrades every later run on the account, not just this one (#277) - and
   # until now it was not failed anywhere, because return_license.sh only ever
   # warns and the CLI exits 0 either way.
-  if [ "$grant_verdict" = 'pass' ] && [ "$return_verdict" != 'pass' ]; then
+  if [ "$seat_assigned" = true ] && [ "$return_verdict" != 'pass' ]; then
     printf '%s' "fail:seat-leaked(return=$return_verdict)"
     return 0
   fi

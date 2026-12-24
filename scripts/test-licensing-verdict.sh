@@ -99,6 +99,48 @@ check_eq "the granted fixture really is distinguishable" \
   "$(lv_grant_verdict personal "$FIXTURES/2020.3.49f1-personal-editor-route-granted.log")" \
   "pass"
 
+# 6000.x: the seat is assigned, then the licence file is not written. ASSIGN_SEAT
+# alone used to grade this as a pass, though every attempt in it failed.
+check_eq "a seat assignment followed by a missing licence file is not a grant" \
+  "$(lv_grant_verdict personal "$FIXTURES/6000.x-personal-client-route-seat-assigned-license-file-missing.log")" \
+  "fail:no-licence"
+
+check_eq "a clean seat assignment on the client route passes" \
+  "$(lv_grant_verdict personal "$FIXTURES/personal-client-route-seat-assigned.log")" \
+  "pass"
+
+# The shape activate.sh now produces when the retry works: a failed attempt, its
+# retry notice, then a clean grant. Only the last grant is judged.
+grep -v '^#' "$FIXTURES/6000.x-personal-client-route-seat-assigned-license-file-missing.log" > "$WORK/retried.log"
+echo "::warning::Personal activation hit a known-transient Unity licensing error (attempt 1 of 5). This is normally a temporary problem at Unity's end rather than anything wrong with your project or credentials, so it will retry in 20s." >> "$WORK/retried.log"
+grep -v '^#' "$FIXTURES/personal-client-route-seat-assigned.log" >> "$WORK/retried.log"
+echo "Activation complete." >> "$WORK/retried.log"
+check_eq "a missing licence file that a retry cleared passes" \
+  "$(lv_grant_verdict personal "$WORK/retried.log")" \
+  "pass"
+
+# And the shape it produces when every attempt loses the file.
+: > "$WORK/exhausted.log"
+for _ in 1 2; do
+  grep -v '^#' "$FIXTURES/6000.x-personal-client-route-seat-assigned-license-file-missing.log" >> "$WORK/exhausted.log"
+  echo "::warning::Personal activation hit a known-transient Unity licensing error (attempt 1 of 2)." >> "$WORK/exhausted.log"
+done
+sed -i.bak '$d' "$WORK/exhausted.log"
+echo "##[error] Unity processed the activation request but assigned no seat." >> "$WORK/exhausted.log"
+echo "Unclassified error occured while trying to activate license." >> "$WORK/exhausted.log"
+check_eq "a run that lost the licence file on every attempt fails" \
+  "$(lv_grant_verdict personal "$WORK/exhausted.log")" \
+  "fail:no-licence"
+
+# A licence-file line from a LATER, separate step (after the activation summary)
+# does not overturn a grant the activation already completed.
+grep -v '^#' "$FIXTURES/personal-client-route-seat-assigned.log" > "$WORK/later-step.log"
+echo "Activation complete." >> "$WORK/later-step.log"
+echo "No license activation found for this computer. (UnityEntitlementLicense.xml)" >> "$WORK/later-step.log"
+check_eq "a licence-file line after the activation summary does not overturn it" \
+  "$(lv_grant_verdict personal "$WORK/later-step.log")" \
+  "pass"
+
 cat > "$WORK/decoy.log" <<'DECOY'
 Licensing method: personal
 Some diagnostic text mentioning UnityPersonal in passing.
@@ -165,6 +207,12 @@ check "taking a seat and giving nothing back is a leak, not a pass" \
 check "a round trip with no activation fails on the activation half" \
   "$(lv_roundtrip_verdict personal "$FIXTURES/2020.3.49f1-personal-client-route-no-seat.log")" \
   "fail:no-activation"
+
+# A seat assigned and then overturned by a missing licence file still has to be
+# given back: failing the activation must not hide the leak.
+check "a seat assigned without a licence file and never returned is a leak" \
+  "$(lv_roundtrip_verdict personal "$WORK/exhausted.log")" \
+  "fail:seat-leaked"
 
 echo
 echo "Classification: environment failure is not a capability finding"
