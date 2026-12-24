@@ -56,7 +56,7 @@ describe('MacBuilder', () => {
       ['no licence server', { engine: 'unity', unityLicensingServer: '' }],
       ['another engine', { engine: 'godot', unityLicensingServer: 'http://ls:8080' }],
     ])('leaves the services config of the Mac alone with %s', (_name, options) => {
-      expect('UNITY_SERVICES_CONFIG' in buildEnv({ cliDistPath: '/dist', ...options })).toBe(false);
+      expect(buildEnv({ cliDistPath: '/dist', ...options }).UNITY_SERVICES_CONFIG).toBe('');
     });
 
     it('omits empty/undefined values entirely', () => {

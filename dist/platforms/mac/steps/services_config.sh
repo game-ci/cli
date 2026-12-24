@@ -17,6 +17,8 @@ as_services_config_owner() {
 }
 
 set_original_services_config_aside() {
+  # From here on there is something to restore, also when a next step fails.
+  SERVICES_CONFIG_BORROWED=true
   if [ -e "$SERVICES_CONFIG_ORIGINAL" ]; then return 0; fi
 
   if [ -e "$SERVICES_CONFIG_FILE" ]; then
@@ -33,21 +35,22 @@ install_services_config() {
   local staging="$SERVICES_CONFIG_FILE.$$"
   if [ -r "$UNITY_SERVICES_CONFIG" ] &&
      { mkdir -p "$SERVICES_CONFIG_DIR" 2>/dev/null || sudo mkdir -p "$SERVICES_CONFIG_DIR"; } &&
-     set_original_services_config_aside &&
      as_services_config_owner install -m 644 "$UNITY_SERVICES_CONFIG" "$staging" &&
+     set_original_services_config_aside &&
      as_services_config_owner mv -f "$staging" "$SERVICES_CONFIG_FILE"; then
-    SERVICES_CONFIG_INSTALLED=true
     echo "Pointed Unity's licensing client at the licensing server, in $SERVICES_CONFIG_FILE"
     return 0
   fi
 
+  if [ -e "$staging" ]; then as_services_config_owner rm -f "$staging"; fi
+  restore_services_config
   echo "::error::Could not install $UNITY_SERVICES_CONFIG as $SERVICES_CONFIG_FILE, so Unity does not know which licensing server to use. This user needs write access to that folder, or sudo."
   return 1
 }
 
 restore_services_config() {
-  if [ "${SERVICES_CONFIG_INSTALLED:-}" != "true" ]; then return 0; fi
-  SERVICES_CONFIG_INSTALLED=false
+  if [ "${SERVICES_CONFIG_BORROWED:-}" != "true" ]; then return 0; fi
+  SERVICES_CONFIG_BORROWED=false
 
   # Gone when another run on this Mac restored it already.
   if [ ! -e "$SERVICES_CONFIG_ORIGINAL" ]; then return 0; fi

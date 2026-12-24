@@ -1055,6 +1055,27 @@ check "and says why" "$OUT" "::error::Could not install $WORK/missing.json"
 check_eq "and asks no server" "$(cat "$WORK/config.log")" ""
 check_eq "and leaves the Mac's own config" "$(mac_config)" "$MAC_OWN"
 
+mkdir "$WORK/failing-tools"
+for TOOL in install mv; do
+  # Only the step onto the Mac's config fails, not the ones that keep it safe.
+  cat > "$WORK/failing-tools/$TOOL" <<STUB
+#!/usr/bin/env bash
+if [ "\${!#}" = "$MAC_CONFIG" ] && [ "\$1" = -f ] && [[ "\$2" != *before-game-ci ]] || [ $TOOL = install ]; then exit 1; fi
+exec "$(command -v "$TOOL")" "\$@"
+STUB
+  chmod +x "$WORK/failing-tools/$TOOL"
+  for OWN in "" "$MAC_OWN"; do
+    fresh_mac "$OWN"
+    OUT="$(mac_entrypoint PATH="$WORK/failing-tools:$PATH")"
+    check_failed "a config whose $TOOL fails, over '$OWN', fails the activation" "$?"
+    check_eq "and asks no server" "$(cat "$WORK/config.log")" ""
+    check_eq "and the Mac gets back what it had" "$(mac_config)" "${OWN:-none}"
+    check_eq "with nothing left beside it" "$(ls "$MAC_UNITY/config")" "$([ -z "$OWN" ] || echo services-config.json)"
+  done
+  rm "$WORK/failing-tools/$TOOL"
+done
+
+fresh_mac "$MAC_OWN"
 OUT="$(mac_entrypoint UNITY_SERVICES_CONFIG="$WORK/missing.json" RETURN_LICENSE_ONLY=true FLOATING_LICENSE="$LEASE")"
 check_failed "nor does a return ask another server for the lease" "$?"
 check_eq "and asks no server" "$(cat "$WORK/config.log")" ""

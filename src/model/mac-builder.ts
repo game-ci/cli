@@ -28,9 +28,9 @@ class MacBuilder {
     if (currentWorkDir) env.GITHUB_WORKSPACE = currentWorkDir;
     if (cliDistPath) env.ACTION_FOLDER = cliDistPath;
     if (floatingLeasesPath) env.FLOATING_LEASES_DIR = floatingLeasesPath;
-    if (options.engine === 'unity' && options.unityLicensingServer) {
-      env.UNITY_SERVICES_CONFIG = ServicesConfig.file(options);
-    }
+    // Always set, because the scripts also inherit this process's environment.
+    const usesLicensingServer = options.engine === 'unity' && Boolean(options.unityLicensingServer);
+    env.UNITY_SERVICES_CONFIG = usesLicensingServer ? ServicesConfig.file(options) : '';
     return env;
   }
 
