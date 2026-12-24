@@ -59,12 +59,12 @@ export class UnityTestCommand extends CommandBase implements CommandInterface {
     if (useGenerations && (options.packageMode || !options.docker)) {
       throw new Error('libraryCachePolicy requires project tests via --docker (optionally --local)');
     }
+    const { LibraryGenerations } = await import('@game-ci/orchestrator/library-cache');
+    if (!useGenerations) LibraryGenerations.discardReceipt(options.projectPath);
     if (!options.docker) return this.executeUnityCli(options);
-    const library = useGenerations
-      ? (await import('@game-ci/orchestrator/library-cache')).LibraryGenerations.begin(options.libraryCachePolicy, {
-          ...options, targetPlatform: options.targetPlatform || defaultTestTargetPlatform(options.hostPlatform),
-        })
-      : undefined;
+    const library = LibraryGenerations.begin(options.libraryCachePolicy, {
+      ...options, targetPlatform: options.targetPlatform || defaultTestTargetPlatform(options.hostPlatform),
+    });
     const passed = await this.executeDocker(options);
     if (passed) library?.publish();
     return passed;

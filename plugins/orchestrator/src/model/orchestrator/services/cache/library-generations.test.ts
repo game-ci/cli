@@ -281,6 +281,95 @@ describe('Library generations on disk', () => {
     expect(item()).toMatch(/^game[012]$/);
   });
 
+  it('restores a sealed copy after a build outside generations used the workspace', () => {
+    const session = begin();
+    imported('good');
+    session.publish();
+    LibraryGenerations.discardReceipt(projectPath);
+    fs.writeFileSync(path.join(library, 'Bee', 'item'), 'dirty');
+    begin({ requireWarm: true });
+    expect(item()).toBe('good');
+  });
+
+  it('has no receipt to discard in a project that never used generations', () => {
+    expect(() => LibraryGenerations.discardReceipt(projectPath)).not.toThrow();
+    imported('ordinary');
+    LibraryGenerations.discardReceipt(projectPath);
+    expect(item()).toBe('ordinary');
+  });
+
+  it('reports a receipt it cannot discard without failing the ordinary build', () => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(fs, 'rmSync').mockImplementationOnce(() => {
+      throw new Error('denied');
+    });
+    expect(() => LibraryGenerations.discardReceipt(projectPath)).not.toThrow();
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining('denied'));
+  });
+
+  it.each(['snapshot', 'rotate'] as const)(
+    'refuses to %s a Library that holds unhydrated LFS binaries',
+    (transfer) => {
+      const session = begin({ transfer });
+      imported('poisoned');
+      const cached = path.join(library, 'PackageCache', 'com.example.native');
+      fs.mkdirSync(cached, { recursive: true });
+      fs.writeFileSync(
+        path.join(cached, 'Native.dll'),
+        'version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 1\n',
+      );
+      const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      session.publish();
+      expect(warning).toHaveBeenCalledWith(expect.stringContaining('Native.dll'));
+      expect(fs.existsSync(root)).toBe(false);
+      expect(item()).toBe('poisoned');
+    },
+  );
+
+  it('warms the next run when a first adoption is killed right after publishing', () => {
+    const killed = path.join(base, 'killed');
+    imported('adopted');
+    const session = begin();
+    const rename = fs.renameSync;
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce((from, to) => {
+      rename(from, to);
+      fs.cpSync(projectPath, killed, { recursive: true });
+    });
+    session.publish();
+    vi.restoreAllMocks();
+    begin({ requireWarm: true }, { projectPath: killed });
+    expect(fs.readFileSync(path.join(killed, 'Library', 'Bee', 'item'), 'utf8')).toBe('adopted');
+  });
+
+  it.each(['marker write', 'store rename'])(
+    'leaves a workspace unmanaged when its first publication fails at the %s',
+    (step) => {
+      const seed = begin();
+      imported('older');
+      seed.publish();
+      clear();
+      imported('unmanaged');
+      const session = begin();
+      const owner = path.join(library, '.game-ci-managed');
+      if (step === 'store rename') {
+        vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+          throw new Error('store went away');
+        });
+      } else {
+        const write = fs.writeFileSync;
+        vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data, options) => {
+          write(file, file === owner ? '' : data, options);
+          if (file === owner) throw new Error('disk full');
+        });
+      }
+      session.publish();
+      vi.restoreAllMocks();
+      expect(fs.existsSync(owner)).toBe(false);
+      begin();
+      expect(item()).toBe('unmanaged');
+    },
+  );
+
   it('respects a disk reserve on both staging paths without consuming a donor', () => {
     const first = begin();
     imported('good');

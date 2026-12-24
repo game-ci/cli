@@ -713,11 +713,15 @@ export function createPlugin(): OrchestratorPlugin {
         await this.applySyncStrategy(ws);
       }
 
-      if (generationPolicy)
+      const generationProject = path.resolve(ws, coreParams.projectPath || '.');
+      if (generationPolicy) {
         library = LibraryGenerations.begin(generationPolicy, {
           ...coreParams,
-          projectPath: path.resolve(ws, coreParams.projectPath || '.'),
+          projectPath: generationProject,
         });
+      } else {
+        LibraryGenerations.discardReceipt(generationProject);
+      }
 
       // ── Live Unity log streaming ───────────────────────────────
       if (config.streamUnityLogs) {
