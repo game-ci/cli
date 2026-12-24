@@ -143,6 +143,14 @@ describe("SetupMac Unity CLI install", () => {
     return commands;
   };
 
+  // `game-ci activate` and `return-license` build nothing, so they need no module.
+  it("installs the Editor without a module for NoTarget", async () => {
+    const commands = await runSetup("NoTarget");
+
+    expect(commands[3]).toContain("install 2021.3.45f2");
+    expect(commands[3]).not.toContain("--module ");
+  });
+
   // Regression test: Homebrew's unity-hub cask now installs Unity Hub 4, which rejects
   // `--headless install` with "'install' is not supported by the native Unity Hub", so every
   // macOS build failed before the Editor was installed.

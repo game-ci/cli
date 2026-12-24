@@ -265692,6 +265692,7 @@ class SetupWindows {
 // src/logic/unity/platform-setup/setup-mac.ts
 init_dependencies();
 init_system();
+init_unity_target_platform();
 
 // node_modules/.bun/unity-changeset@3.4.0/node_modules/unity-changeset/esm/unityChangeset.js
 var REGEXP_UNITY = /^(\d+)\.(\d+)\.(\d+)([a-zA-Z]+)(\d+)/;
@@ -266795,6 +266796,8 @@ class SetupMac {
         break;
       case "WebGL":
         moduleArgument += "--module webgl ";
+        break;
+      case UnityTargetPlatform.NoTarget:
         break;
       default:
         throw new Error(`Unsupported module for target platform: ${targetPlatform}.`);
