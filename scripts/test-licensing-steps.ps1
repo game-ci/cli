@@ -362,8 +362,10 @@ foreach ($set in @(
   $r = Invoke-Activate $set.Script "$missingFixture"
   Check "$name`: a licence file missing every time uses every attempt" $r.Calls 3
   CheckNotContains "$name`: and announces no attempt it will not make" $r.Output '(attempt 3 of 3)'
-  CheckContains "$name`: then fails with the same error as before" $r.Output `
-    'Unity processed the activation request but assigned no seat.'
+  CheckContains "$name`: then says what happened" $r.Output `
+    'Unity assigned a Personal seat, but wrote no licence file.'
+  CheckContains "$name`: and that the seat may still be held" $r.Output 'The seat may still be held'
+  CheckNotContains "$name`: and does not claim that there was no seat" $r.Output 'assigned no seat'
   CheckNotContains "$name`: and does not report success" $r.Output 'Activation complete.'
   Check "$name`: and exits non-zero" ($r.Status -ne 0) $true
 

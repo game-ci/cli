@@ -121,10 +121,12 @@ try {
             continue
           }
 
-          Write-Host "##[error] Unity processed the activation request but assigned no seat."
-          Write-Host "This happens when the account has no Personal seat available, or when"
-          Write-Host "the editor's licensing client cannot request one (Unity 2020.3 and"
-          Write-Host "older). Use UNITY_SERIAL with a Plus/Pro seat on those versions."
+          if ($PersonalOutcome -eq 'no-seat') {
+            Write-Host "##[error] Unity processed the activation request but assigned no seat."
+            Write-Host "This happens when the account has no Personal seat available, or when"
+            Write-Host "the editor's licensing client cannot request one (Unity 2020.3 and"
+            Write-Host "older). Use UNITY_SERIAL with a Plus/Pro seat on those versions."
+          }
           break
         }
 
@@ -268,10 +270,12 @@ try {
           continue
         }
 
-        Write-Host "##[error] Unity processed the activation request but assigned no seat."
-        Write-Host "This happens when the account has no Personal seat available, or when"
-        Write-Host "the editor's licensing client cannot request one (Unity 2020.3 and"
-        Write-Host "older). Use UNITY_SERIAL with a Plus/Pro seat on those versions."
+        if ($PersonalOutcome -eq 'no-seat') {
+          Write-Host "##[error] Unity processed the activation request but assigned no seat."
+          Write-Host "This happens when the account has no Personal seat available, or when"
+          Write-Host "the editor's licensing client cannot request one (Unity 2020.3 and"
+          Write-Host "older). Use UNITY_SERIAL with a Plus/Pro seat on those versions."
+        }
         break
       }
 
