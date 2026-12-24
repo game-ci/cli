@@ -177,7 +177,9 @@ if [[ "$LICENSING_METHOD" == "file" ]]; then
           continue
         fi
 
-        echo "##[error] The fallback processed the activation request but assigned no seat."
+        if [ "$PERSONAL_OUTCOME" = "no-seat" ]; then
+          echo "##[error] The fallback processed the activation request but assigned no seat."
+        fi
         break
       fi
 
@@ -437,9 +439,11 @@ elif [[ "$LICENSING_METHOD" == "personal" ]]; then
         continue
       fi
 
-      echo "##[error] Unity processed the activation request but assigned no seat."
-      echo "This usually means the account has no Personal seat available -"
-      echo "check https://id.unity.com for seats already in use elsewhere."
+      if [ "$PERSONAL_OUTCOME" = "no-seat" ]; then
+        echo "##[error] Unity processed the activation request but assigned no seat."
+        echo "This usually means the account has no Personal seat available -"
+        echo "check https://id.unity.com for seats already in use elsewhere."
+      fi
       break
     fi
 

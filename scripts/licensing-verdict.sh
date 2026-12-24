@@ -107,7 +107,7 @@ lv_return_nothing_held_pattern() {
 
 # Where one activation attempt's output ends: the script's own summary lines,
 # or the retry notice it prints before trying again (unity_license_retry_notice).
-LV_ATTEMPT_END_PATTERN='Activation complete\.|Unclassified error occured|known-transient Unity licensing error'
+LV_ATTEMPT_END_PATTERN='Activation complete[.]|Unclassified error occured|known-transient Unity licensing error'
 
 # The licence-file failure 6000.x prints after it has assigned a seat. See
 # unity_personal_client_outcome in dist/platforms/ubuntu/steps/licensing_method.sh.

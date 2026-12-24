@@ -126,7 +126,7 @@ for _ in 1 2; do
   echo "::warning::Personal activation hit a known-transient Unity licensing error (attempt 1 of 2)." >> "$WORK/exhausted.log"
 done
 sed -i.bak '$d' "$WORK/exhausted.log"
-echo "##[error] Unity processed the activation request but assigned no seat." >> "$WORK/exhausted.log"
+echo "##[error] Unity assigned a Personal seat, but wrote no licence file." >> "$WORK/exhausted.log"
 echo "Unclassified error occured while trying to activate license." >> "$WORK/exhausted.log"
 check_eq "a run that lost the licence file on every attempt fails" \
   "$(lv_grant_verdict personal "$WORK/exhausted.log")" \

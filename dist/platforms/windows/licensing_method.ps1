@@ -240,6 +240,18 @@ function Get-UnityLicenseReturnStrategy {
 function Write-PersonalActivationFailureHelp {
   param([string]$LogText)
 
+  if ((Get-UnityPersonalClientOutcome -LogText $LogText) -eq 'license-file-missing') {
+    Write-Host ''
+    Write-Host '##[error] Unity assigned a Personal seat, but wrote no licence file.'
+    Write-Host ''
+    Write-Host "This is a problem on Unity's side, not with your credentials or project."
+    Write-Host 'The seat may still be held.'
+    Write-Host '  1. Run the job again. This usually clears by itself.'
+    Write-Host '  2. If Unity then reports that no seats are available, sign in at'
+    Write-Host '     https://id.unity.com and release the seat.'
+    return $true
+  }
+
   if ($LogText -match '(?i)no (available )?seats|seat is not available|entitlement groups and 0 free entitlements|LICENSE_LIMIT|maximum number of') {
     Write-Host ''
     Write-Host '##[error] Unity reports no available Personal seats for this account.'

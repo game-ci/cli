@@ -1398,12 +1398,11 @@ for PLATFORM in ubuntu mac; do
   check_eq "$PLATFORM: a licence file missing every time uses every attempt" \
     "$(grep -c '^CLIENT' "$ARGV_LOG")" "3"
   refute "$PLATFORM: and announces no attempt it will not make" "$OUT" "(attempt 3 of 3)"
-  check "$PLATFORM: then fails with the same error as before" "$OUT" \
-    "##[error] Unity processed the activation request but assigned no seat."
-  check "$PLATFORM: and the same advice" "$OUT" \
-    "check https://id.unity.com for seats already in use elsewhere."
-  check "$PLATFORM: and still explains the failure" "$OUT" \
-    "Unity did not grant a Personal seat for this editor version"
+  check "$PLATFORM: then says what happened" "$OUT" \
+    "##[error] Unity assigned a Personal seat, but wrote no licence file."
+  check "$PLATFORM: and that the seat may still be held" "$OUT" "The seat may still be held"
+  refute "$PLATFORM: and does not claim that there was no seat" "$OUT" "assigned no seat"
+  refute "$PLATFORM: nor blames the editor version" "$OUT" "Unity 2022.3 or newer"
   refute "$PLATFORM: and does not report success" "$OUT" "Activation complete."
   check_failed "$PLATFORM: and exits non-zero" "$STATUS"
 
@@ -1464,6 +1463,21 @@ source "$STEPS_DIR/activate.sh"' 2>&1)
   check_eq "$PLATFORM: the .ulf fallback does not retry no seat at all" "$(grep -c '^CLIENT' "$ARGV_LOG")" "1"
   check "$PLATFORM: and fails with its own error" "$OUT" "The fallback processed the activation request but assigned no seat."
   check_failed "$PLATFORM: and exits non-zero" "$STATUS"
+done
+
+for PLATFORM in ubuntu mac; do
+  SHIM=""
+  [ "$PLATFORM" = mac ] && SHIM="$MAC_EDITOR_SHIM"
+
+  : > "$ARGV_LOG"
+  OUT=$(run_step UNITY_LICENSE="<License/>" UNITY_EMAIL="ci@example.com" UNITY_PASSWORD="pw123456" \
+    UNITY_LICENSE_RETRY_MAX_ATTEMPTS=2 UNITY_LICENSE_RETRY_DELAY_SECONDS=0 UNITY_VERSION=stub \
+    STEPS_DIR="$REPO_ROOT/dist/platforms/$PLATFORM/steps" STUB_LOG_SEQUENCE="$MISSING_FIXTURE" \
+    bash -c "$SHIM"'
+source "$STEPS_DIR/activate.sh"' 2>&1)
+  check_failed "$PLATFORM: the .ulf fallback fails when the licence file stays missing" "$?"
+  check "$PLATFORM: and says what happened" "$OUT" "##[error] Unity assigned a Personal seat, but wrote no licence file."
+  refute "$PLATFORM: and does not claim that there was no seat" "$OUT" "assigned no seat"
 done
 
 # The classifier itself, against each fixture's log lines. The '#' headers are

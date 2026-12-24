@@ -252,6 +252,18 @@ resolve_unity_license_return_strategy() {
 explain_personal_activation_failure() {
   local log_path="$1"
 
+  if [ "$(unity_personal_client_outcome "$log_path")" = "license-file-missing" ]; then
+    echo ""
+    echo "##[error] Unity assigned a Personal seat, but wrote no licence file."
+    echo ""
+    echo "This is a problem on Unity's side, not with your credentials or project."
+    echo "The seat may still be held."
+    echo "  1. Run the job again. This usually clears by itself."
+    echo "  2. If Unity then reports that no seats are available, sign in at"
+    echo "     https://id.unity.com and release the seat."
+    return 0
+  fi
+
   if grep -qiE 'no (available )?seats|seat is not available|entitlement groups and 0 free entitlements|LICENSE_LIMIT|maximum number of' "$log_path"; then
     echo ""
     echo "##[error] Unity reports no available Personal seats for this account."
