@@ -33580,8 +33580,8 @@ class LibraryGenerations {
         fs5.writeFileSync(path7.join(staging, marker), json);
         readManifest(staging);
         const adopting = !fs5.existsSync(owner);
-        fs5.writeFileSync(owner, "1");
         try {
+          fs5.writeFileSync(owner, "1");
           fs5.renameSync(staging, path7.join(slot, id));
         } catch (error) {
           if (adopting)

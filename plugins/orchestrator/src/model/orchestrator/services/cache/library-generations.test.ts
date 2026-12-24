@@ -341,20 +341,34 @@ describe('Library generations on disk', () => {
     expect(fs.readFileSync(path.join(killed, 'Library', 'Bee', 'item'), 'utf8')).toBe('adopted');
   });
 
-  it('leaves a workspace unmanaged when its first publication fails', () => {
-    const seed = begin();
-    imported('older');
-    seed.publish();
-    clear();
-    imported('unmanaged');
-    const session = begin();
-    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
-      throw new Error('store went away');
-    });
-    session.publish();
-    begin();
-    expect(item()).toBe('unmanaged');
-  });
+  it.each(['marker write', 'store rename'])(
+    'leaves a workspace unmanaged when its first publication fails at the %s',
+    (step) => {
+      const seed = begin();
+      imported('older');
+      seed.publish();
+      clear();
+      imported('unmanaged');
+      const session = begin();
+      const owner = path.join(library, '.game-ci-managed');
+      if (step === 'store rename') {
+        vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+          throw new Error('store went away');
+        });
+      } else {
+        const write = fs.writeFileSync;
+        vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data, options) => {
+          write(file, file === owner ? '' : data, options);
+          if (file === owner) throw new Error('disk full');
+        });
+      }
+      session.publish();
+      vi.restoreAllMocks();
+      expect(fs.existsSync(owner)).toBe(false);
+      begin();
+      expect(item()).toBe('unmanaged');
+    },
+  );
 
   it('respects a disk reserve on both staging paths without consuming a donor', () => {
     const first = begin();

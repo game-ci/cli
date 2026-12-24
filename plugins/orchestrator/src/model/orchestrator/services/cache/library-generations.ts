@@ -503,8 +503,8 @@ export class LibraryGenerations {
         // Adopt the workspace before the generation is visible. A run killed in
         // between must not leave an unmanaged Library that blocks warm restores.
         const adopting = !fs.existsSync(owner);
-        fs.writeFileSync(owner, '1');
         try {
+          fs.writeFileSync(owner, '1');
           fs.renameSync(staging, path.join(slot, id));
         } catch (error) {
           if (adopting) fs.rmSync(owner, { force: true });
