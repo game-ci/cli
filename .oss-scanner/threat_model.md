@@ -49,6 +49,7 @@ Shell metacharacters in such a value must never run as a command.
 - `bun run src/index.ts --help` runs the CLI from source. `/src/game-ci` is the compiled binary.
 - `bun run test` runs the CLI's tests. `bun x vitest run` inside `plugins/<name>` runs a plugin's tests.
 - `scripts/test-*.sh` and `scripts/test-*.ps1` test the platform scripts against stubs. PowerShell is installed as `pwsh`.
+- Four `SetupMac` tests look up a Unity version online, so they fail without a network. That is expected.
 - Unity, Docker and cloud accounts are not available here. A stub on `PATH` that prints its arguments is a good proof.
   For example, show the exact command string that a hostile branch name produces, and that `sh` runs the injected part.
 
