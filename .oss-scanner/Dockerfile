@@ -16,7 +16,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
     HUSKY=0
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends bash ca-certificates curl git jq shellcheck unzip zip \
+ && apt-get install -y --no-install-recommends bash ca-certificates curl git git-lfs jq shellcheck unzip zip \
+ && git lfs install --system --skip-repo \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
