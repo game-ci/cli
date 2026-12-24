@@ -982,6 +982,83 @@ for PLATFORM in ubuntu mac; do
   check_eq "$PLATFORM: and asks the server nothing" "$(cat "$ARGV_LOG")" ""
 done
 
+echo "macOS: the licensing client is told which server to ask"
+# There is no container to mount services-config.json into, so the scripts lend
+# it to the Mac: installed while a lease is needed, and the Mac's own put back.
+MAC_UNITY="$WORK/Application Support/Unity"
+MAC_CONFIG="$MAC_UNITY/config/services-config.json"
+OUR_CONFIG="$WORK/generated-services-config.json"
+echo '{"licensingServiceBaseUrl":"http://ls:8080"}' > "$OUR_CONFIG"
+MAC_OWN='{"licensingServiceBaseUrl":"http://mac-own:8080"}'
+
+cat > "$WORK/config-client" <<STUB
+#!/usr/bin/env bash
+echo "\$1 \$(cat "$MAC_CONFIG" 2>/dev/null || echo none)" >> "$WORK/config.log"
+exec "$WORK/floating-client" "\$@"
+STUB
+chmod +x "$WORK/config-client"
+cat > "$MAC_ACTION/platforms/mac/steps/build.sh" <<STUB
+echo "build \$(cat "$MAC_CONFIG" 2>/dev/null || echo none)" >> "$WORK/config.log"
+BUILD_EXIT_CODE=0
+STUB
+
+mac_entrypoint() {
+  : > "$WORK/config.log"
+  floating_step STEPS_DIR="$MAC_ACTION/platforms/mac/steps" ACTION_FOLDER="$MAC_ACTION" \
+    UNITY_LICENSE_PATH="$MAC_UNITY" UNITY_SERVICES_CONFIG="$OUR_CONFIG" \
+    UNITY_LICENSING_CLIENT_PATH="$WORK/config-client" "$@" bash "$MAC_ACTION/platforms/mac/entrypoint.sh" 2>&1
+}
+# $1 is what the Mac has of its own, empty for nothing.
+fresh_mac() {
+  rm -rf "$MAC_UNITY"; mkdir -p "$MAC_UNITY"
+  if [ -n "$1" ]; then mkdir "$MAC_UNITY/config"; echo "$1" > "$MAC_CONFIG"; fi
+}
+mac_config() { cat "$MAC_CONFIG" 2>/dev/null || echo none; }
+OURS="$(cat "$OUR_CONFIG")"
+
+for OWN in "" "$MAC_OWN" "$OURS"; do
+  case "$OWN" in "") MAC="a Mac without a config" ;; "$OURS") MAC="a Mac with the same config" ;; *) MAC="a Mac with its own config" ;; esac
+  BEFORE="${OWN:-none}"
+
+  fresh_mac "$OWN"
+  OUT="$(mac_entrypoint)"
+  check_eq "$MAC: a build succeeds" "$?" "0"
+  check_eq "$MAC: activation, build and return all see the server" "$(cat "$WORK/config.log")" \
+    "$(printf '%s\n' "--acquire-floating $OURS" "build $OURS" "--return-floating $OURS")"
+  check_eq "$MAC: and the Mac gets back what it had" "$(mac_config)" "$BEFORE"
+  check_eq "$MAC: with nothing left beside it" "$(ls "$MAC_UNITY/config")" "$([ -z "$OWN" ] || echo services-config.json)"
+
+  fresh_mac "$OWN"
+  OUT="$(mac_entrypoint STUB_ACQUIRE=refuse)"
+  check_failed "$MAC: a refused activation fails" "$?"
+  check_eq "$MAC: and the Mac gets back what it had" "$(mac_config)" "$BEFORE"
+
+  fresh_mac "$OWN"
+  for _ in 1 2; do OUT="$(mac_entrypoint ACTIVATE_ONLY=true)"; done
+  check_eq "$MAC: activate leaves the server for later steps" "$(mac_config)" "$OURS"
+  for _ in 1 2; do
+    OUT="$(mac_entrypoint RETURN_LICENSE_ONLY=true FLOATING_LICENSE="$LEASE")"
+    check_eq "$MAC: return-license asks that server" "$(cat "$WORK/config.log")" "--return-floating $OURS"
+    check_eq "$MAC: and the Mac gets back what it had" "$(mac_config)" "$BEFORE"
+  done
+done
+
+fresh_mac "$MAC_OWN"
+OUT="$(mac_entrypoint UNITY_SERVICES_CONFIG= UNITY_LICENSING_SERVER= UNITY_LICENSING_METHOD=floating)"
+check_eq "without a server, the Mac's own config is used" "$(head -n 1 "$WORK/config.log")" "--acquire-floating $MAC_OWN"
+check_eq "and kept" "$(mac_config)" "$MAC_OWN"
+
+fresh_mac "$MAC_OWN"
+OUT="$(mac_entrypoint UNITY_SERVICES_CONFIG="$WORK/missing.json")"
+check_failed "a config that cannot be installed fails the activation" "$?"
+check "and says why" "$OUT" "::error::Could not install $WORK/missing.json"
+check_eq "and asks no server" "$(cat "$WORK/config.log")" ""
+check_eq "and leaves the Mac's own config" "$(mac_config)" "$MAC_OWN"
+
+OUT="$(mac_entrypoint UNITY_SERVICES_CONFIG="$WORK/missing.json" RETURN_LICENSE_ONLY=true FLOATING_LICENSE="$LEASE")"
+check_failed "nor does a return ask another server for the lease" "$?"
+check_eq "and asks no server" "$(cat "$WORK/config.log")" ""
+
 # A good build does not fail on its clean-up.
 OUT="$(floating_step STEPS_DIR="$FAKE_STEPS" ACTIVATE_LICENSE_PATH="$(mktemp -d "$WORK/activate.XXXXXXXX")" STUB_RETURN=refuse bash "$FAKE_STEPS/runsteps.sh" 2>&1)"
 check_eq "a build whose return fails still passes" "$?" "0"

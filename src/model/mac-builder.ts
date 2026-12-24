@@ -2,6 +2,7 @@ import type { Options } from '../dependencies.ts';
 import { System } from './system/system.ts';
 import { UnityBuildValidation } from './unity/build-validation/unity-build-validation.ts';
 import { ImageEnvironmentFactory } from './image-environment-factory.ts';
+import { ServicesConfig } from '../logic/unity/license/services-config.ts';
 import { UnityEnvironment } from '../logic/unity/environment.ts';
 
 class MacBuilder {
@@ -27,6 +28,9 @@ class MacBuilder {
     if (currentWorkDir) env.GITHUB_WORKSPACE = currentWorkDir;
     if (cliDistPath) env.ACTION_FOLDER = cliDistPath;
     if (floatingLeasesPath) env.FLOATING_LEASES_DIR = floatingLeasesPath;
+    if (options.engine === 'unity' && options.unityLicensingServer) {
+      env.UNITY_SERVICES_CONFIG = ServicesConfig.file(options);
+    }
     return env;
   }
 

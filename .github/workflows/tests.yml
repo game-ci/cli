@@ -357,6 +357,29 @@ jobs:
             3.*) ;;
             *) echo "FAIL: expected macOS's system bash to be 3.x, got $bash_version - this job no longer covers the bash-3.2 compatibility class it exists for"; exit 1 ;;
           esac
+      # The Linux job tests what the licensing steps do with this file. Only a Mac
+      # has the real folder, its permissions and its own `install` and `mv`.
+      - name: Lend services-config.json to this Mac and put its own back
+        run: |
+          cat > "$RUNNER_TEMP/lend.sh" <<'SCRIPT'
+          set -euo pipefail
+          source dist/platforms/mac/steps/services_config.sh
+          export UNITY_SERVICES_CONFIG="$RUNNER_TEMP/ours.json"
+          echo ours > "$UNITY_SERVICES_CONFIG"
+
+          install_services_config
+          grep -qx ours "$SERVICES_CONFIG_FILE"
+          restore_services_config
+          [ ! -e "$SERVICES_CONFIG_FILE" ]
+
+          echo mine | sudo tee "$SERVICES_CONFIG_FILE" > /dev/null
+          install_services_config
+          grep -qx ours "$SERVICES_CONFIG_FILE"
+          restore_services_config
+          grep -qx mine "$SERVICES_CONFIG_FILE"
+          sudo rm "$SERVICES_CONFIG_FILE"
+          SCRIPT
+          /bin/bash "$RUNNER_TEMP/lend.sh"
       - name: Smoke-test scripts/install.sh against the latest release
         # Same retry rationale, and the same GH_TOKEN reason, as the ubuntu
         # job above - this is the job the token exists to stop 403ing.
