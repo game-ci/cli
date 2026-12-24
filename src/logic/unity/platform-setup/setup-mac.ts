@@ -1,6 +1,7 @@
 import { fsSync as fs } from "../../../dependencies.ts";
 import type { Options } from "../../../dependencies.ts";
 import { System } from "../../../model/system/system.ts";
+import { UnityTargetPlatform } from "../../../model/unity/target-platform/unity-target-platform.ts";
 import { getUnityChangeset } from "unity-changeset";
 
 class SetupMac {
@@ -81,6 +82,8 @@ class SetupMac {
         break;
       case "WebGL":
         moduleArgument += "--module webgl ";
+        break;
+      case UnityTargetPlatform.NoTarget:
         break;
       default:
         throw new Error(`Unsupported module for target platform: ${targetPlatform}.`);

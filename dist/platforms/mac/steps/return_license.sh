@@ -3,6 +3,7 @@
 STEPS_DIR="${STEPS_DIR:-$ACTION_FOLDER/platforms/mac/steps}"
 source "$STEPS_DIR/resolve_unity_path.sh"
 source "$STEPS_DIR/licensing_method.sh"
+source "$STEPS_DIR/services_config.sh"
 
 # Run in ACTIVATE_LICENSE_PATH directory
 echo "Changing to \"$ACTIVATE_LICENSE_PATH\" directory."
@@ -78,6 +79,10 @@ UNITY_LICENSE_RETURN_SUCCESS_PATTERN='Successfully returned ULF license|Successf
 
 if [[ "$RETURN_STRATEGY" == "floating" && -z "${FLOATING_LICENSE:-}" ]]; then
   echo "::warning::There is no floating license id to return. If a seat was acquired, it stays held until its lease expires."
+  RETURN_EXIT_CODE=1
+elif [[ "$RETURN_STRATEGY" == "floating" ]] && ! install_services_config; then
+  # Another server would answer that it has no such lease, which reads as returned.
+  echo "::warning::The floating license was not returned. Its seat stays held until its lease expires."
   RETURN_EXIT_CODE=1
 elif [[ "$RETURN_STRATEGY" == "floating" ]]; then
   #

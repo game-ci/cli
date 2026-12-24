@@ -5,8 +5,9 @@ import type { Options } from '../../../dependencies.ts';
 const FILE_NAME = 'services-config.json';
 
 /**
- * Unity's `services-config.json`, which tells the licensing client in the
- * container which licence server to use.
+ * Unity's `services-config.json`, which tells the licensing client which
+ * licence server to use. Containers get its folder mounted, and the macOS
+ * scripts copy the file (dist/platforms/mac/steps/services_config.sh).
  *
  * Every licence server and toolset has a folder of its own, so runs that share
  * an install and use different servers never read each other's file, and runs
@@ -21,6 +22,8 @@ export const ServicesConfig = {
 
     return `${cliDistPath}/unity-config/generated/${digest}`;
   },
+
+  file: (options: Options): string => path.join(ServicesConfig.directory(options), FILE_NAME),
 
   write: (options: Options): void => {
     const { cliDistPath, unityLicensingServer, unityLicensingToolset } = options;
@@ -37,7 +40,7 @@ export const ServicesConfig = {
     const contents = `${JSON.stringify(config, undefined, 2)}\n`;
 
     const directory = ServicesConfig.directory(options);
-    const file = path.join(directory, FILE_NAME);
+    const file = ServicesConfig.file(options);
     if (fs.existsSync(file) && fs.readFileSync(file, 'utf-8') === contents) return;
 
     // Renamed into place, so a concurrent run never reads half a file.

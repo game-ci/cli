@@ -3,6 +3,7 @@
 STEPS_DIR="${STEPS_DIR:-$ACTION_FOLDER/platforms/mac/steps}"
 source "$STEPS_DIR/resolve_unity_path.sh"
 source "$STEPS_DIR/licensing_method.sh"
+source "$STEPS_DIR/services_config.sh"
 
 # Run in ACTIVATE_LICENSE_PATH directory
 echo "Changing to \"$ACTIVATE_LICENSE_PATH\" directory."
@@ -220,6 +221,7 @@ elif [[ "$LICENSING_METHOD" == "floating" ]]; then
   # UNITY_LICENSING_SERVER was silently ignored and activation always
   # attempted (empty) serial mode instead (game-ci/cli, found while
   # auditing for divergence from unity-builder's real source).
+  install_services_config || exit 1
   echo "Requesting floating license"
 
   # The Frameworks -> Helpers move in Unity 6000.3+ now lives in

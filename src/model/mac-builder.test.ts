@@ -1,5 +1,6 @@
 import { describe, it, expect, mock, afterEach } from 'bun:test';
 import { MacBuilder } from './mac-builder.ts';
+import { ServicesConfig } from '../logic/unity/license/services-config.ts';
 import { System } from './system/system.ts';
 import { UnityBuildValidation } from './unity/build-validation/unity-build-validation.ts';
 
@@ -43,6 +44,19 @@ describe('MacBuilder', () => {
       expect(buildEnv({ floatingLeasesPath: '/leases' }).FLOATING_LEASES_DIR).toBe('/leases');
       expect(buildEnv({ engine: 'unity', floatingLease: 'lease-one' }).FLOATING_LICENSE).toBe('lease-one');
       expect('FLOATING_LEASES_DIR' in buildEnv({})).toBe(false);
+    });
+
+    it('points the scripts at the services config of the licence server', () => {
+      const options = { engine: 'unity', cliDistPath: '/dist', unityLicensingServer: 'http://ls:8080' } as any;
+
+      expect(buildEnv(options).UNITY_SERVICES_CONFIG).toBe(ServicesConfig.file(options));
+    });
+
+    it.each([
+      ['no licence server', { engine: 'unity', unityLicensingServer: '' }],
+      ['another engine', { engine: 'godot', unityLicensingServer: 'http://ls:8080' }],
+    ])('leaves the services config of the Mac alone with %s', (_name, options) => {
+      expect(buildEnv({ cliDistPath: '/dist', ...options }).UNITY_SERVICES_CONFIG).toBe('');
     });
 
     it('omits empty/undefined values entirely', () => {

@@ -19,6 +19,7 @@ return_license_once() {
   UNITY_LICENSE_RETURNED=true
 
   source $ACTION_FOLDER/platforms/mac/steps/return_license.sh
+  restore_services_config
 }
 
 # RETURN_LICENSE_ONLY=true (used by `game-ci return-license`) is the counterpart
@@ -39,7 +40,7 @@ fi
 #
 
 if [ "$SKIP_ACTIVATION" != "true" ]; then
-  UNITY_LICENSE_PATH="/Library/Application Support/Unity"
+  UNITY_LICENSE_PATH="${UNITY_LICENSE_PATH:-/Library/Application Support/Unity}"
   if [ ! -d "$UNITY_LICENSE_PATH" ]; then
     sudo mkdir -p "$UNITY_LICENSE_PATH"
     sudo chmod -R 777 "$UNITY_LICENSE_PATH"
@@ -48,6 +49,8 @@ if [ "$SKIP_ACTIVATION" != "true" ]; then
   ACTIVATE_LICENSE_PATH="$ACTION_FOLDER/BlankProject"
   mkdir -p "$ACTIVATE_LICENSE_PATH"
 
+  # A failed activation exits from within activate.sh.
+  trap restore_services_config EXIT
   source $ACTION_FOLDER/platforms/mac/steps/activate.sh
 else
   echo "Skipping activation"
@@ -57,6 +60,8 @@ fi
 # no build, and the license is deliberately left active for a later step to
 # use, so no return_license.sh either.
 if [ "$ACTIVATE_ONLY" = "true" ]; then
+  # The lease outlives this run, so the server it came from has to as well.
+  trap - EXIT
   rm -r "$ACTIVATE_LICENSE_PATH"
   exit $UNITY_EXIT_CODE
 fi
