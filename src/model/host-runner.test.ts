@@ -1,4 +1,4 @@
-import { describe, it, expect, mock, afterEach } from 'bun:test';
+import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test';
 import { HostRunner } from './host-runner.ts';
 import { System } from './system/system.ts';
 import { path, fsSync as fs } from '../dependencies.ts';
@@ -52,6 +52,47 @@ describe('HostRunner', () => {
       });
 
       expect(env.STEPS_DIR).toBe(path.join('C:\\work\\repo\\dist', 'platforms', 'windows', 'steps'));
+    });
+  });
+
+  describe('with a licence server', () => {
+    const cliDistPath = path.join(scratchDir, 'licence-dist');
+    const template = path.join(import.meta.dirname, '../../dist/unity-config/services-config.json.template');
+    const optionsFor = (options: object = {}) =>
+      ({
+        engine: 'unity',
+        hostPlatform: 'linux',
+        currentWorkDir: scratchDir,
+        cliDistPath,
+        unityLicensingServer: 'http://ls:8080',
+        ...options,
+      }) as any;
+    const environmentOf = async (options: any) => {
+      const runMock = mock((_command: string, _cwd: undefined, _options: any) => Promise.resolve({ output: '', error: '' }));
+      System.run = runMock as any;
+      await HostRunner.run(options);
+
+      return runMock.mock.calls[0][2].env;
+    };
+
+    beforeEach(() => {
+      fs.rmSync(cliDistPath, { recursive: true, force: true });
+      fs.mkdirSync(path.join(cliDistPath, 'unity-config'), { recursive: true });
+      fs.copyFileSync(template, path.join(cliDistPath, 'unity-config', 'services-config.json.template'));
+    });
+
+    it.each(['linux', 'win32'])('hands the %s scripts a config that names it', async (hostPlatform) => {
+      const { UNITY_SERVICES_CONFIG } = await environmentOf(optionsFor({ hostPlatform }));
+
+      expect(JSON.parse(fs.readFileSync(UNITY_SERVICES_CONFIG, 'utf8')).licensingServiceBaseUrl).toBe('http://ls:8080');
+    });
+
+    it.each([
+      ['no licence server', { unityLicensingServer: '' }],
+      ['another engine', { engine: 'godot' }],
+    ])('leaves the config of the machine alone with %s', async (_name, options) => {
+      expect((await environmentOf(optionsFor(options))).UNITY_SERVICES_CONFIG).toBe('');
+      expect(fs.existsSync(path.join(cliDistPath, 'unity-config', 'generated'))).toBe(false);
     });
   });
 

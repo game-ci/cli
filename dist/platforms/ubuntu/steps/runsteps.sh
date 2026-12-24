@@ -41,6 +41,7 @@ return_license_once() {
   UNITY_LICENSE_RETURNED=true
 
   source "$STEPS_DIR/return_license.sh"
+  restore_services_config
 }
 
 # RETURN_LICENSE_ONLY=true (used by `game-ci return-license`, see game-ci/cli's
@@ -54,6 +55,8 @@ if [ "$RETURN_LICENSE_ONLY" = "true" ]; then
 fi
 
 if [ "$SKIP_ACTIVATION" != "true" ]; then
+  # A failed activation exits from within activate.sh.
+  trap restore_services_config EXIT
   source "$STEPS_DIR/activate.sh"
 
   # If we didn't activate successfully, exit with the exit code from the activation step.
@@ -74,6 +77,8 @@ fi
 # activates and stops here - no build, and the license is deliberately left
 # active for a later step to use, so no return_license.sh either.
 if [ "$ACTIVATE_ONLY" = "true" ]; then
+  # The lease outlives this run, so the server it came from has to as well.
+  trap - EXIT
   rm -r "$ACTIVATE_LICENSE_PATH"
   exit $UNITY_EXIT_CODE
 fi

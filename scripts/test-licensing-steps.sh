@@ -831,7 +831,7 @@ echo "Seat return on every exit path"
 # this path silently skipped return_license.sh and leaked the seat.
 FAKE_STEPS="$WORK/steps"
 mkdir -p "$FAKE_STEPS"
-cp "$STEPS_SRC"/{activate.sh,return_license.sh,runsteps.sh,licensing_method.sh,resolve_unity_path.sh} "$FAKE_STEPS/"
+cp "$STEPS_SRC"/{activate.sh,return_license.sh,runsteps.sh,licensing_method.sh,resolve_unity_path.sh,services_config.sh} "$FAKE_STEPS/"
 echo 'true' > "$FAKE_STEPS/set_extra_git_configs.sh"
 echo 'true' > "$FAKE_STEPS/set_gitcredential.sh"
 printf '#!/usr/bin/env bash\necho "build starting"\nexit 42\n' > "$FAKE_STEPS/build.sh"
@@ -982,103 +982,129 @@ for PLATFORM in ubuntu mac; do
   check_eq "$PLATFORM: and asks the server nothing" "$(cat "$ARGV_LOG")" ""
 done
 
-echo "macOS: the licensing client is told which server to ask"
-# There is no container to mount services-config.json into, so the scripts lend
-# it to the Mac: installed while a lease is needed, and the Mac's own put back.
-MAC_UNITY="$WORK/Application Support/Unity"
-MAC_CONFIG="$MAC_UNITY/config/services-config.json"
+echo "Outside a container, the licensing client is told which server to ask"
+# There is no container to mount services-config.json into on macOS or with
+# --local, so the scripts lend it to the machine: installed while a lease is
+# needed, and the machine's own put back.
+UNITY_DIR="$WORK/Application Support/Unity"
+CONFIG="$UNITY_DIR/config/services-config.json"
 OUR_CONFIG="$WORK/generated-services-config.json"
 echo '{"licensingServiceBaseUrl":"http://ls:8080"}' > "$OUR_CONFIG"
-MAC_OWN='{"licensingServiceBaseUrl":"http://mac-own:8080"}'
+OURS="$(cat "$OUR_CONFIG")"
+OWN_CONFIG='{"licensingServiceBaseUrl":"http://own:8080"}'
 
 cat > "$WORK/config-client" <<STUB
 #!/usr/bin/env bash
-echo "\$1 \$(cat "$MAC_CONFIG" 2>/dev/null || echo none)" >> "$WORK/config.log"
+echo "\$1 \$(cat "$CONFIG" 2>/dev/null || echo none)" >> "$WORK/config.log"
 exec "$WORK/floating-client" "\$@"
 STUB
 chmod +x "$WORK/config-client"
-cat > "$MAC_ACTION/platforms/mac/steps/build.sh" <<STUB
-echo "build \$(cat "$MAC_CONFIG" 2>/dev/null || echo none)" >> "$WORK/config.log"
+
+HOST_STEPS="$WORK/host-steps"
+cp -r "$FAKE_STEPS" "$HOST_STEPS"
+for STEPS in "$HOST_STEPS" "$MAC_ACTION/platforms/mac/steps"; do
+  cat > "$STEPS/build.sh" <<STUB
+echo "build \$(cat "$CONFIG" 2>/dev/null || echo none)" >> "$WORK/config.log"
+if [ -n "\${STUB_BUILD_CRASH:-}" ]; then exit 42; fi
 BUILD_EXIT_CODE=0
 STUB
-
-mac_entrypoint() {
-  : > "$WORK/config.log"
-  floating_step STEPS_DIR="$MAC_ACTION/platforms/mac/steps" ACTION_FOLDER="$MAC_ACTION" \
-    UNITY_LICENSE_PATH="$MAC_UNITY" UNITY_SERVICES_CONFIG="$OUR_CONFIG" \
-    UNITY_LICENSING_CLIENT_PATH="$WORK/config-client" "$@" bash "$MAC_ACTION/platforms/mac/entrypoint.sh" 2>&1
-}
-# $1 is what the Mac has of its own, empty for nothing.
-fresh_mac() {
-  rm -rf "$MAC_UNITY"; mkdir -p "$MAC_UNITY"
-  if [ -n "$1" ]; then mkdir "$MAC_UNITY/config"; echo "$1" > "$MAC_CONFIG"; fi
-}
-mac_config() { cat "$MAC_CONFIG" 2>/dev/null || echo none; }
-OURS="$(cat "$OUR_CONFIG")"
-
-for OWN in "" "$MAC_OWN" "$OURS"; do
-  case "$OWN" in "") MAC="a Mac without a config" ;; "$OURS") MAC="a Mac with the same config" ;; *) MAC="a Mac with its own config" ;; esac
-  BEFORE="${OWN:-none}"
-
-  fresh_mac "$OWN"
-  OUT="$(mac_entrypoint)"
-  check_eq "$MAC: a build succeeds" "$?" "0"
-  check_eq "$MAC: activation, build and return all see the server" "$(cat "$WORK/config.log")" \
-    "$(printf '%s\n' "--acquire-floating $OURS" "build $OURS" "--return-floating $OURS")"
-  check_eq "$MAC: and the Mac gets back what it had" "$(mac_config)" "$BEFORE"
-  check_eq "$MAC: with nothing left beside it" "$(ls "$MAC_UNITY/config")" "$([ -z "$OWN" ] || echo services-config.json)"
-
-  fresh_mac "$OWN"
-  OUT="$(mac_entrypoint STUB_ACQUIRE=refuse)"
-  check_failed "$MAC: a refused activation fails" "$?"
-  check_eq "$MAC: and the Mac gets back what it had" "$(mac_config)" "$BEFORE"
-
-  fresh_mac "$OWN"
-  for _ in 1 2; do OUT="$(mac_entrypoint ACTIVATE_ONLY=true)"; done
-  check_eq "$MAC: activate leaves the server for later steps" "$(mac_config)" "$OURS"
-  for _ in 1 2; do
-    OUT="$(mac_entrypoint RETURN_LICENSE_ONLY=true FLOATING_LICENSE="$LEASE")"
-    check_eq "$MAC: return-license asks that server" "$(cat "$WORK/config.log")" "--return-floating $OURS"
-    check_eq "$MAC: and the Mac gets back what it had" "$(mac_config)" "$BEFORE"
-  done
 done
 
-fresh_mac "$MAC_OWN"
-OUT="$(mac_entrypoint UNITY_SERVICES_CONFIG= UNITY_LICENSING_SERVER= UNITY_LICENSING_METHOD=floating)"
-check_eq "without a server, the Mac's own config is used" "$(head -n 1 "$WORK/config.log")" "--acquire-floating $MAC_OWN"
-check_eq "and kept" "$(mac_config)" "$MAC_OWN"
-
-fresh_mac "$MAC_OWN"
-OUT="$(mac_entrypoint UNITY_SERVICES_CONFIG="$WORK/missing.json")"
-check_failed "a config that cannot be installed fails the activation" "$?"
-check "and says why" "$OUT" "::error::Could not install $WORK/missing.json"
-check_eq "and asks no server" "$(cat "$WORK/config.log")" ""
-check_eq "and leaves the Mac's own config" "$(mac_config)" "$MAC_OWN"
+host_run() {
+  local platform="$1" steps script
+  shift
+  case "$platform" in
+    ubuntu) steps="$HOST_STEPS"; script="$HOST_STEPS/runsteps.sh" ;;
+    mac) steps="$MAC_ACTION/platforms/mac/steps"; script="$MAC_ACTION/platforms/mac/entrypoint.sh" ;;
+  esac
+  : > "$WORK/config.log"
+  floating_step STEPS_DIR="$steps" ACTION_FOLDER="$MAC_ACTION" \
+    ACTIVATE_LICENSE_PATH="$(mktemp -d "$WORK/activate.XXXXXXXX")" \
+    UNITY_LICENSE_PATH="$UNITY_DIR" UNITY_SERVICES_CONFIG="$OUR_CONFIG" \
+    UNITY_LICENSING_CLIENT_PATH="$WORK/config-client" "$@" bash "$script" 2>&1
+}
+# $1 is the config the machine has of its own, empty for nothing.
+fresh_machine() {
+  rm -rf "$UNITY_DIR"; mkdir -p "$UNITY_DIR"
+  if [ -n "$1" ]; then mkdir "$UNITY_DIR/config"; echo "$1" > "$CONFIG"; fi
+}
+config() { cat "$CONFIG" 2>/dev/null || echo none; }
+beside_config() { ls "$UNITY_DIR/config" 2>/dev/null; }
 
 mkdir "$WORK/failing-tools"
-for TOOL in install mv; do
-  # Only the step onto the Mac's config fails, not the ones that keep it safe.
-  cat > "$WORK/failing-tools/$TOOL" <<STUB
+for PLATFORM in ubuntu mac; do
+  for OWN in "" "$OWN_CONFIG" "$OURS"; do
+    case "$OWN" in "") HOST="$PLATFORM without a config" ;; "$OURS") HOST="$PLATFORM with the same config" ;; *) HOST="$PLATFORM with its own config" ;; esac
+    BEFORE="${OWN:-none}"
+    FILES="$([ -z "$OWN" ] || echo services-config.json)"
+
+    fresh_machine "$OWN"
+    OUT="$(host_run "$PLATFORM")"
+    check_eq "$HOST: a build succeeds" "$?" "0"
+    check_eq "$HOST: activation, build and return all see the server" "$(cat "$WORK/config.log")" \
+      "$(printf '%s\n' "--acquire-floating $OURS" "build $OURS" "--return-floating $OURS")"
+    check_eq "$HOST: and the machine gets back what it had" "$(config)" "$BEFORE"
+    check_eq "$HOST: with nothing left beside it" "$(beside_config)" "$FILES"
+
+    fresh_machine "$OWN"
+    OUT="$(host_run "$PLATFORM" STUB_BUILD_CRASH=1)"
+    check_eq "$HOST: a crashed build keeps its exit code" "$?" "42"
+    check "$HOST: and its lease goes back to the server" "$(cat "$WORK/config.log")" "--return-floating $OURS"
+    check_eq "$HOST: and the machine gets back what it had" "$(config)" "$BEFORE"
+
+    fresh_machine "$OWN"
+    OUT="$(host_run "$PLATFORM" STUB_ACQUIRE=refuse)"
+    check_failed "$HOST: a refused activation fails" "$?"
+    check_eq "$HOST: and the machine gets back what it had" "$(config)" "$BEFORE"
+
+    fresh_machine "$OWN"
+    for _ in 1 2; do OUT="$(host_run "$PLATFORM" ACTIVATE_ONLY=true)"; done
+    check_eq "$HOST: activate leaves the server for later steps" "$(config)" "$OURS"
+    for _ in 1 2; do
+      OUT="$(host_run "$PLATFORM" RETURN_LICENSE_ONLY=true FLOATING_LICENSE="$LEASE")"
+      check_eq "$HOST: return-license asks that server" "$(cat "$WORK/config.log")" "--return-floating $OURS"
+      check_eq "$HOST: and the machine gets back what it had" "$(config)" "$BEFORE"
+    done
+  done
+
+  fresh_machine "$OWN_CONFIG"
+  OUT="$(host_run "$PLATFORM" UNITY_SERVICES_CONFIG= UNITY_LICENSING_SERVER= UNITY_LICENSING_METHOD=floating)"
+  check_eq "$PLATFORM: without a server, the machine's own config is used" "$(head -n 1 "$WORK/config.log")" "--acquire-floating $OWN_CONFIG"
+  check_eq "$PLATFORM: and kept" "$(config)" "$OWN_CONFIG"
+
+  fresh_machine "$OWN_CONFIG"
+  OUT="$(host_run "$PLATFORM" UNITY_SERVICES_CONFIG="$WORK/missing.json")"
+  check_failed "$PLATFORM: a config that cannot be installed fails the activation" "$?"
+  check "$PLATFORM: and says why" "$OUT" "::error::Could not install $WORK/missing.json"
+  check_eq "$PLATFORM: and asks no server" "$(cat "$WORK/config.log")" ""
+  check_eq "$PLATFORM: and leaves the machine's own config" "$(config)" "$OWN_CONFIG"
+
+  for TOOL in install mv; do
+    # Only the step onto the machine's config fails, not the ones that keep it safe.
+    cat > "$WORK/failing-tools/$TOOL" <<STUB
 #!/usr/bin/env bash
-if [ "\${!#}" = "$MAC_CONFIG" ] && [ "\$1" = -f ] && [[ "\$2" != *before-game-ci ]] || [ $TOOL = install ]; then exit 1; fi
+if [ "\${!#}" = "$CONFIG" ] && [ "\$1" = -f ] && [[ "\$2" != *before-game-ci ]] || [ $TOOL = install ]; then exit 1; fi
 exec "$(command -v "$TOOL")" "\$@"
 STUB
-  chmod +x "$WORK/failing-tools/$TOOL"
-  for OWN in "" "$MAC_OWN"; do
-    fresh_mac "$OWN"
-    OUT="$(mac_entrypoint PATH="$WORK/failing-tools:$PATH")"
-    check_failed "a config whose $TOOL fails, over '$OWN', fails the activation" "$?"
-    check_eq "and asks no server" "$(cat "$WORK/config.log")" ""
-    check_eq "and the Mac gets back what it had" "$(mac_config)" "${OWN:-none}"
-    check_eq "with nothing left beside it" "$(ls "$MAC_UNITY/config")" "$([ -z "$OWN" ] || echo services-config.json)"
+    chmod +x "$WORK/failing-tools/$TOOL"
+    for OWN in "" "$OWN_CONFIG"; do
+      fresh_machine "$OWN"
+      OUT="$(host_run "$PLATFORM" PATH="$WORK/failing-tools:$PATH")"
+      check_failed "$PLATFORM: a config whose $TOOL fails, over '$OWN', fails the activation" "$?"
+      check_eq "$PLATFORM: and asks no server" "$(cat "$WORK/config.log")" ""
+      check_eq "$PLATFORM: and the machine gets back what it had" "$(config)" "${OWN:-none}"
+      check_eq "$PLATFORM: with nothing left beside it" "$(beside_config)" "$([ -z "$OWN" ] || echo services-config.json)"
+    done
+    rm "$WORK/failing-tools/$TOOL"
   done
-  rm "$WORK/failing-tools/$TOOL"
-done
 
-fresh_mac "$MAC_OWN"
-OUT="$(mac_entrypoint UNITY_SERVICES_CONFIG="$WORK/missing.json" RETURN_LICENSE_ONLY=true FLOATING_LICENSE="$LEASE")"
-check_failed "nor does a return ask another server for the lease" "$?"
-check_eq "and asks no server" "$(cat "$WORK/config.log")" ""
+  fresh_machine "$OWN_CONFIG"
+  OUT="$(host_run "$PLATFORM" UNITY_SERVICES_CONFIG="$WORK/missing.json" RETURN_LICENSE_ONLY=true FLOATING_LICENSE="$LEASE")"
+  check_failed "$PLATFORM: nor does a return ask another server for the lease" "$?"
+  check_eq "$PLATFORM: and asks no server" "$(cat "$WORK/config.log")" ""
+done
+check_eq "macOS and Linux lend the config with the same script" \
+  "$(cat "$REPO_ROOT/dist/platforms/ubuntu/steps/services_config.sh" 2>&1)" "$(cat "$REPO_ROOT/dist/platforms/mac/steps/services_config.sh")"
 
 # A good build does not fail on its clean-up.
 OUT="$(floating_step STEPS_DIR="$FAKE_STEPS" ACTIVATE_LICENSE_PATH="$(mktemp -d "$WORK/activate.XXXXXXXX")" STUB_RETURN=refuse bash "$FAKE_STEPS/runsteps.sh" 2>&1)"

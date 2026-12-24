@@ -1,6 +1,7 @@
 import type { Options } from '../dependencies.ts';
 import { System } from './system/system.ts';
 import { ImageEnvironmentFactory } from './image-environment-factory.ts';
+import { ServicesConfig } from '../logic/unity/license/services-config.ts';
 import { UnityEnvironment } from '../logic/unity/environment.ts';
 import { UnityBatchmodeFailure } from './unity/unity-batchmode-failure.ts';
 import { path, fsSync as fs } from '../dependencies.ts';
@@ -65,7 +66,7 @@ class HostRunner {
     if (!fs.existsSync(activateLicensePath)) fs.mkdirSync(activateLicensePath, { recursive: true });
     env.ACTIVATE_LICENSE_PATH = activateLicensePath;
 
-    return env;
+    return { ...env, ...ServicesConfig.environment(options) };
   }
 
   private static stepsDir(hostPlatform: string, cliDistPath: string): string {
@@ -93,6 +94,7 @@ class HostRunner {
 
     log.warning('running the process directly on this host (no Docker)');
 
+    if (ServicesConfig.isUsedBy(options)) ServicesConfig.write(options);
     const env = HostRunner.buildEnv(options);
 
     if (hostPlatform === 'win32') {

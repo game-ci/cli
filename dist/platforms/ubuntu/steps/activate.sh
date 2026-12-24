@@ -3,6 +3,7 @@
 STEPS_DIR="${STEPS_DIR:-/steps}"
 source "$STEPS_DIR/resolve_unity_path.sh"
 source "$STEPS_DIR/licensing_method.sh"
+source "$STEPS_DIR/services_config.sh"
 
 # Run in ACTIVATE_LICENSE_PATH directory
 echo "Changing to \"$ACTIVATE_LICENSE_PATH\" directory."
@@ -254,7 +255,7 @@ elif [[ "$LICENSING_METHOD" == "floating" ]]; then
   #
   # Custom Unity License Server
   #
-  echo "Adding licensing server config"
+  install_services_config || exit 1
 
   ACTIVATE_LOG="$(mktemp)"
   for ATTEMPT in $(seq 1 "$UNITY_ACTIVATE_MAX_ATTEMPTS"); do
