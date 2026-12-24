@@ -3,6 +3,7 @@
 $StepsDir = if ($Env:STEPS_DIR) { $Env:STEPS_DIR } else { $PSScriptRoot }
 . (Join-Path $StepsDir 'resolve_unity_path.ps1')
 . (Join-Path $StepsDir 'licensing_method.ps1')
+. (Join-Path $StepsDir 'services_config.ps1')
 
 Write-Host "Changing to `"$Env:ACTIVATE_LICENSE_PATH`" directory."
 Push-Location $Env:ACTIVATE_LICENSE_PATH
@@ -68,6 +69,10 @@ $SuccessPattern = 'Successfully returned ULF license|Successfully returned float
 try {
   if ($ReturnStrategy -eq 'floating' -and -not $global:FLOATING_LICENSE) {
     Write-Host '::warning::There is no floating license id to return. If a seat was acquired, it stays held until its lease expires.'
+    $ReturnExitCode = 1
+  } elseif ($ReturnStrategy -eq 'floating' -and -not (Install-ServicesConfig)) {
+    # Another server would answer that it has no such lease, which reads as returned.
+    Write-Host '::warning::The floating license was not returned. Its seat stays held until its lease expires.'
     $ReturnExitCode = 1
   } elseif ($ReturnStrategy -eq 'floating') {
     #

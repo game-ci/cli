@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 
 # Unity's licensing client reads the address of the licence server from one
-# machine-wide file. Containers get it mounted; a Mac is lent it, for as long as
-# a lease is needed, and gets back what it had. `game-ci activate` leaves it in
-# place, because its lease is used and returned by later commands.
+# machine-wide file. Containers get it mounted. Any other machine is lent it, for
+# as long as a lease is needed, and gets back what it had. `game-ci activate`
+# leaves it in place, because its lease is used and returned by later commands.
 #
 # UNITY_SERVICES_CONFIG is the file the CLI wrote for --unityLicensingServer.
-# Without it, the Mac's own config decides.
-SERVICES_CONFIG_DIR="${UNITY_LICENSE_PATH:-/Library/Application Support/Unity}/config"
+# Without it, the machine's own config decides.
+case "$(uname -s)" in
+  Darwin) UNITY_MACHINE_DIR="/Library/Application Support/Unity" ;;
+  *) UNITY_MACHINE_DIR="/usr/share/unity3d" ;;
+esac
+SERVICES_CONFIG_DIR="${UNITY_LICENSE_PATH:-$UNITY_MACHINE_DIR}/config"
 SERVICES_CONFIG_FILE="$SERVICES_CONFIG_DIR/services-config.json"
-# What the Mac had before, empty when it had nothing.
+# What the machine had before, empty when it had nothing.
 SERVICES_CONFIG_ORIGINAL="$SERVICES_CONFIG_FILE.before-game-ci"
 
 as_services_config_owner() {
@@ -52,7 +56,7 @@ restore_services_config() {
   if [ "${SERVICES_CONFIG_BORROWED:-}" != "true" ]; then return 0; fi
   SERVICES_CONFIG_BORROWED=false
 
-  # Gone when another run on this Mac restored it already.
+  # Gone when another run on this machine restored it already.
   if [ ! -e "$SERVICES_CONFIG_ORIGINAL" ]; then return 0; fi
 
   if [ -s "$SERVICES_CONFIG_ORIGINAL" ]; then

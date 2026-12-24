@@ -6,6 +6,7 @@
 $StepsDir = if ($Env:STEPS_DIR) { $Env:STEPS_DIR } else { $PSScriptRoot }
 . (Join-Path $StepsDir 'resolve_unity_path.ps1')
 . (Join-Path $StepsDir 'licensing_method.ps1')
+. (Join-Path $StepsDir 'services_config.ps1')
 
 Write-Host "Changing to `"$Env:ACTIVATE_LICENSE_PATH`" directory."
 Push-Location $Env:ACTIVATE_LICENSE_PATH
@@ -178,7 +179,7 @@ try {
     #
     # Custom Unity License Server
     #
-    Write-Host 'Adding licensing server config'
+    if (-not (Install-ServicesConfig)) { exit 1 }
 
     $LicensingClientPath = Get-UnityLicensingClientExePath
     $LicenseTextPath = Join-Path $Env:ACTIVATE_LICENSE_PATH 'license.txt'

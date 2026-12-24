@@ -6,8 +6,8 @@ const FILE_NAME = 'services-config.json';
 
 /**
  * Unity's `services-config.json`, which tells the licensing client which
- * licence server to use. Containers get its folder mounted, and the macOS
- * scripts copy the file (dist/platforms/mac/steps/services_config.sh).
+ * licence server to use. Containers get its folder mounted. Outside a container
+ * the scripts lend the file to the machine (services_config.sh and .ps1).
  *
  * Every licence server and toolset has a folder of its own, so runs that share
  * an install and use different servers never read each other's file, and runs
@@ -24,6 +24,18 @@ export const ServicesConfig = {
   },
 
   file: (options: Options): string => path.join(ServicesConfig.directory(options), FILE_NAME),
+
+  /** Whether the run names a licence server, instead of leaving that to the machine. */
+  isUsedBy: ({ engine, unityLicensingServer }: Options): boolean =>
+    engine === 'unity' && Boolean(unityLicensingServer),
+
+  /**
+   * What the scripts need outside a container. The variable is always set,
+   * because they also inherit the environment of this process.
+   */
+  environment: (options: Options): Record<string, string> => ({
+    UNITY_SERVICES_CONFIG: ServicesConfig.isUsedBy(options) ? ServicesConfig.file(options) : '',
+  }),
 
   write: (options: Options): void => {
     const { cliDistPath, unityLicensingServer, unityLicensingToolset } = options;

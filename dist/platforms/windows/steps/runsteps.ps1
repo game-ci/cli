@@ -22,6 +22,7 @@ $StepsDir = if ($Env:STEPS_DIR) { $Env:STEPS_DIR } else { $PSScriptRoot }
 
 . (Join-Path $StepsDir 'set_extra_git_configs.ps1')
 . (Join-Path $StepsDir 'set_gitcredential.ps1')
+. (Join-Path $StepsDir 'services_config.ps1')
 
 #
 # Returns the license exactly once, however this script ends.
@@ -45,6 +46,7 @@ function Invoke-ReturnLicenseOnce {
   $script:UnityLicenseReturned = $true
 
   . (Join-Path $StepsDir 'return_license.ps1')
+  Restore-ServicesConfig
 }
 
 # RETURN_LICENSE_ONLY=true (used by `game-ci return-license`, see game-ci/cli's
@@ -58,7 +60,13 @@ if ($Env:RETURN_LICENSE_ONLY -eq 'true') {
 }
 
 if ($Env:SKIP_ACTIVATION -ne 'true') {
-  . (Join-Path $StepsDir 'activate.ps1')
+  try {
+    . (Join-Path $StepsDir 'activate.ps1')
+  } finally {
+    # A failed activation exits from within activate.ps1. After a successful one
+    # the config stays until the license is returned.
+    if ($global:UNITY_EXIT_CODE -ne 0) { Restore-ServicesConfig }
+  }
 
   # If we didn't activate successfully, exit with the exit code from the activation step.
   if ($global:UNITY_EXIT_CODE -ne 0) {

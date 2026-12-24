@@ -215,6 +215,99 @@ exit 0
     & pwsh -NoProfile -NonInteractive -File $runsteps *> $null
     Check "host: return-license exits $($case.ExitCode) when the server refuses $($case.Refuse)" $LASTEXITCODE $case.ExitCode
   }
+
+  # With --local there is no container to mount services-config.json into, so
+  # runsteps.ps1 lends it to the machine and puts the machine's own back.
+  Write-Host '== host set, services-config.json =='
+  $Env:ProgramData = Join-Path $work 'ProgramData'
+  $configDir = Join-Path $Env:ProgramData 'Unity/config'
+  $config = Join-Path $configDir 'services-config.json'
+  $configLog = Join-Path $work 'config.log'
+  $ours = '{"licensingServiceBaseUrl":"https://license.example"}'
+  $ownConfig = '{"licensingServiceBaseUrl":"https://own.example"}'
+  $ourConfig = Join-Path $work 'generated.json'
+  Set-Content $ourConfig $ours
+
+  Move-Item $stubClient "$stubClient.real"
+  Set-Content -Path $stubClient -Value @"
+#!/usr/bin/env bash
+echo "`$1 `$(cat '$config' 2>/dev/null || echo none)" >> '$configLog'
+exec '$stubClient.real' "`$@"
+"@
+  chmod +x $stubClient
+
+  $hostSteps = Join-Path $work 'host-steps'
+  Copy-Item -Recurse (Join-Path $repoRoot 'dist/platforms/windows/steps') $hostSteps
+  foreach ($name in 'set_extra_git_configs.ps1', 'set_gitcredential.ps1') { Set-Content (Join-Path $hostSteps $name) '' }
+  Set-Content (Join-Path $hostSteps 'build.ps1') @"
+Add-Content '$configLog' "build `$(Get-Content -Raw '$config' -ErrorAction SilentlyContinue)".Trim()
+if (`$Env:STUB_BUILD_CRASH) { throw 'crashed' }
+`$global:BUILD_EXIT_CODE = 0
+"@
+
+  function Get-Config { if (Test-Path $config) { Get-Content $config } else { 'none' } }
+  function Reset-Machine {
+    param([string]$Own)
+    Remove-Item -Recurse -Force $Env:ProgramData -ErrorAction SilentlyContinue
+    if ($Own) { New-Item -ItemType Directory -Force $configDir | Out-Null; Set-Content $config $Own }
+  }
+  function Invoke-HostRun {
+    param([hashtable]$Environment = @{}, [string]$ServicesConfig = $ourConfig)
+    Remove-Item $configLog -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $activationDir | Out-Null
+    foreach ($name in 'RETURN_LICENSE_ONLY', 'FLOATING_LICENSE', 'STUB_REFUSE') { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
+    $all = @{ STEPS_DIR = $hostSteps; UNITY_SERVICES_CONFIG = $ServicesConfig } + $Environment
+    foreach ($name in $all.Keys) { Set-Item "Env:$name" $all[$name] }
+    $output = & pwsh -NoProfile -NonInteractive -File (Join-Path $hostSteps 'runsteps.ps1') 2>&1 | Out-String
+    $exitCode = $LASTEXITCODE
+    foreach ($name in $all.Keys) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
+    return @{ Output = $output; ExitCode = $exitCode; Log = @(if (Test-Path $configLog) { Get-Content $configLog }) }
+  }
+
+  foreach ($own in '', $ownConfig, $ours) {
+    $machine = if (-not $own) { 'no config' } elseif ($own -eq $ours) { 'the same config' } else { 'its own config' }
+    $before = if ($own) { $own } else { 'none' }
+
+    Reset-Machine $own
+    $run = Invoke-HostRun
+    Check "$($machine): a build succeeds" $run.ExitCode 0
+    Check "$($machine): activation, build and return all see the server" $run.Log "--acquire-floating $ours`nbuild $ours`n--return-floating $ours"
+    Check "$($machine): and the machine gets back what it had" (Get-Config) $before
+    Check "$($machine): with nothing left beside it" (Get-ChildItem -Name $configDir) $(if ($own) { 'services-config.json' } else { '' })
+
+    Reset-Machine $own
+    $run = Invoke-HostRun @{ STUB_BUILD_CRASH = '1' }
+    Check "$($machine): a crashed build fails" ($run.ExitCode -ne 0) $true
+    Check "$($machine): and its lease goes back to the server" ($run.Log[-1]) "--return-floating $ours"
+    Check "$($machine): and the machine gets back what it had" (Get-Config) $before
+
+    Reset-Machine $own
+    $run = Invoke-HostRun @{ STUB_REFUSE = '--acquire-floating' }
+    Check "$($machine): a refused activation fails" $run.ExitCode 13
+    Check "$($machine): and the machine gets back what it had" (Get-Config) $before
+
+    Reset-Machine $own
+    $run = Invoke-HostRun @{ ACTIVATE_ONLY = 'true' }
+    Check "$($machine): activate leaves the server for later steps" (Get-Config) $ours
+    $run = Invoke-HostRun @{ RETURN_LICENSE_ONLY = 'true'; FLOATING_LICENSE = $token }
+    Check "$($machine): return-license asks that server" $run.Log "--return-floating $ours"
+    Check "$($machine): and the machine gets back what it had" (Get-Config) $before
+  }
+
+  Reset-Machine $ownConfig
+  $run = Invoke-HostRun @{ UNITY_LICENSING_METHOD = 'floating' } -ServicesConfig ''
+  Check "without a server, the machine's own config is used" $run.Log[0] "--acquire-floating $ownConfig"
+  Check 'and kept' (Get-Config) $ownConfig
+
+  $missing = Join-Path $work 'missing.json'
+  foreach ($case in @(@{ Name = 'an activation'; Environment = @{} }, @{ Name = 'a return'; Environment = @{ RETURN_LICENSE_ONLY = 'true'; FLOATING_LICENSE = $token } })) {
+    Reset-Machine $ownConfig
+    $run = Invoke-HostRun $case.Environment -ServicesConfig $missing
+    Check "$($case.Name) whose config cannot be installed fails" ($run.ExitCode -ne 0) $true
+    Check "and says why" $run.Output.Contains("::error::Could not install $missing") $true
+    Check "and asks no server" $run.Log ''
+    Check "and leaves the machine's own config" (Get-Config) $ownConfig
+  }
 } finally {
   Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }
