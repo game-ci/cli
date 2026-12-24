@@ -307,3 +307,50 @@ explain_personal_activation_failure() {
 
   return 1
 }
+
+#
+# Classifies a licensing-client personal activation that exited 0.
+#
+# The client exits 0 when it has *processed* the request, not when it has been
+# given a seat, so a zero exit has to be read from the log. Takes the path to a
+# log holding ONE attempt's output and prints one of:
+#
+#   ok                    - nothing in the log says the activation fell short.
+#   no-seat               - Unity processed the request and assigned no seat.
+#                           Permanent for this run: fail now.
+#   license-file-missing  - Unity assigned a seat but did not write the
+#                           entitlement licence file. Transient: retry.
+#
+# The last two print the same line and differ only in whether a seat was
+# assigned first. Unity 2020.3.49f1's client 1.12.1, which cannot request a
+# Personal seat at all, prints:
+#
+#   Activation processed successfully.
+#   No seat available.
+#   Trying to update entitlement license file ...
+#   No license activation found for this computer. (UnityEntitlementLicense.xml)
+#
+# Unity 6000.x intermittently (about 1 CI job in 150, never twice in a row)
+# assigns the seat and then fails to write the file:
+#
+#   Activation processed successfully.
+#   Seat ID: <id>-UnityPersonal
+#   Status: [200] ASSIGN_SEAT
+#   Trying to update entitlement license file ...
+#   No license activation found for this computer. (UnityEntitlementLicense.xml)
+#
+# and the same job succeeds when run again. Both shapes are kept as fixtures
+# under scripts/fixtures/licensing/.
+#
+# $1 - path to the log of a single activation attempt.
+unity_personal_client_outcome() {
+  local log_path="$1"
+
+  if ! grep -qiE 'No seat available|No license activation found for this computer' "$log_path"; then
+    echo "ok"
+  elif grep -qF 'ASSIGN_SEAT' "$log_path" && ! grep -qi 'No seat available' "$log_path"; then
+    echo "license-file-missing"
+  else
+    echo "no-seat"
+  fi
+}

@@ -114,7 +114,42 @@ if ($LicensingMethod -eq 'file') {
       $global:UNITY_EXIT_CODE = $LASTEXITCODE
       $ActivationText = ($ActivationOutputVar | Out-String)
 
-      if ($global:UNITY_EXIT_CODE -eq 0) { break }
+      # The licensing client exits 0 when it has *processed* the request, not
+      # when it has been given a seat. Unity 2020.3's client ends a personal
+      # activation with "No seat available." / "No license activation found for
+      # this computer." and still exits 0 - see the matching comment in
+      # ubuntu/steps/activate.sh, and the measurements in
+      # .github/workflows/licensing-capability-matrix.yml. Checked inside the
+      # loop because 6000.x prints the same line after assigning the seat
+      # ("Status: [200] ASSIGN_SEAT"), and that case is transient: it is
+      # retried, the no-seat case is not.
+      #
+      # This used to run after the loop against $ActivateText, a variable this
+      # file never sets (it uses $ActivationText), so on Windows containers the
+      # guard never fired at all and a no-seat activation reported success.
+      if ($global:UNITY_EXIT_CODE -eq 0) {
+        $PersonalOutcome = Get-UnityPersonalClientOutcome -LogText $ActivationText
+        if ($PersonalOutcome -eq 'ok') { break }
+
+        $global:UNITY_EXIT_CODE = 1
+        # Unity assigned a seat but wrote no licence file. Publish the return
+        # marker now, before the retry wait, so the seat is owed back from the
+        # moment it is taken rather than only once the loop ends.
+        if ($PersonalOutcome -eq 'license-file-missing') { $Env:GAME_CI_ACTIVATED_VIA = 'personal' }
+
+        if ($PersonalOutcome -eq 'license-file-missing' -and $Attempt -lt $MaxAttempts) {
+          $CurrentRetryDelay = Get-UnityLicenseRetryDelay -Attempt $Attempt
+          Write-UnityLicenseRetryNotice -What "Personal activation" -Attempt $Attempt -Max $MaxAttempts -Delay $CurrentRetryDelay
+          Start-Sleep -Seconds $CurrentRetryDelay
+          continue
+        }
+
+        Write-Host "##[error] Unity processed the activation request but assigned no seat."
+        Write-Host "This happens when the account has no Personal seat available, or when"
+        Write-Host "the editor's licensing client cannot request one (Unity 2020.3 and"
+        Write-Host "older). Use UNITY_SERIAL with a Plus/Pro seat on those versions."
+        break
+      }
 
       if ($Attempt -lt $MaxAttempts -and $ActivationText -match $TransientPattern) {
         $CurrentRetryDelay = Get-UnityLicenseRetryDelay -Attempt $Attempt
@@ -125,27 +160,16 @@ if ($LicensingMethod -eq 'file') {
       break
     }
 
-    # The licensing client exits 0 when it has *processed* the request, not
-    # when it has been given a seat. Unity 2020.3's client ends a personal
-    # activation with "No seat available." / "No license activation found for
-    # this computer." and still exits 0 - see the matching comment in
-    # ubuntu/steps/activate.sh, and the measurements in
-    # .github/workflows/licensing-capability-matrix.yml.
-    if ($global:UNITY_EXIT_CODE -eq 0 -and
-        $ActivateText -match 'No seat available|No license activation found for this computer') {
-      $global:UNITY_EXIT_CODE = 1
-      Write-Host "##[error] Unity processed the activation request but assigned no seat."
-      Write-Host "This happens when the account has no Personal seat available, or when"
-      Write-Host "the editor's licensing client cannot request one (Unity 2020.3 and"
-      Write-Host "older). Use UNITY_SERIAL with a Plus/Pro seat on those versions."
-    }
     if ($global:UNITY_EXIT_CODE -ne 0) {
       Write-PersonalActivationFailureHelp -LogText $ActivationText | Out-Null
     }
 
-    # Consumed by Get-UnityLicenseReturnStrategy (licensing_method.ps1) -
-    # only ever set on a successful fallback, since a failed activation
-    # exits immediately without ever reaching the return step at all.
+    # Consumed by Get-UnityLicenseReturnStrategy (licensing_method.ps1).
+    # Also set, inside the loop above, when the fallback failed after Unity
+    # assigned a seat but wrote no licence file: entrypoint.ps1 runs
+    # return_license.ps1 in a finally block whatever activation's outcome, and
+    # without the marker an explicit `file` method resolves to "nothing to
+    # return", so the seat would leak.
     if ($global:UNITY_EXIT_CODE -eq 0) {
       $Env:GAME_CI_ACTIVATED_VIA = 'personal'
     }
@@ -207,7 +231,38 @@ elseif ($LicensingMethod -eq 'personal') {
     $global:UNITY_EXIT_CODE = $LASTEXITCODE
     $ActivationText = ($ActivationOutputVar | Out-String)
 
-    if ($global:UNITY_EXIT_CODE -eq 0) { break }
+    # The licensing client exits 0 when it has *processed* the request, not
+    # when it has been given a seat. Unity 2020.3's client ends a personal
+    # activation with "No seat available." / "No license activation found for
+    # this computer." and still exits 0 - see the matching comment in
+    # ubuntu/steps/activate.sh, and the measurements in
+    # .github/workflows/licensing-capability-matrix.yml. Checked inside the
+    # loop because 6000.x prints the same line after assigning the seat
+    # ("Status: [200] ASSIGN_SEAT"), and that case is transient: it is
+    # retried, the no-seat case is not.
+    #
+    # This used to run after the loop against $ActivateText, a variable this
+    # file never sets (it uses $ActivationText), so on Windows containers the
+    # guard never fired at all and a no-seat activation reported success.
+    if ($global:UNITY_EXIT_CODE -eq 0) {
+      $PersonalOutcome = Get-UnityPersonalClientOutcome -LogText $ActivationText
+      if ($PersonalOutcome -eq 'ok') { break }
+
+      $global:UNITY_EXIT_CODE = 1
+
+      if ($PersonalOutcome -eq 'license-file-missing' -and $Attempt -lt $MaxAttempts) {
+        $CurrentRetryDelay = Get-UnityLicenseRetryDelay -Attempt $Attempt
+        Write-UnityLicenseRetryNotice -What "Personal activation" -Attempt $Attempt -Max $MaxAttempts -Delay $CurrentRetryDelay
+        Start-Sleep -Seconds $CurrentRetryDelay
+        continue
+      }
+
+      Write-Host "##[error] Unity processed the activation request but assigned no seat."
+      Write-Host "This happens when the account has no Personal seat available, or when"
+      Write-Host "the editor's licensing client cannot request one (Unity 2020.3 and"
+      Write-Host "older). Use UNITY_SERIAL with a Plus/Pro seat on those versions."
+      break
+    }
 
     if ($Attempt -lt $MaxAttempts -and $ActivationText -match $TransientPattern) {
       $CurrentRetryDelay = Get-UnityLicenseRetryDelay -Attempt $Attempt
@@ -220,20 +275,6 @@ elseif ($LicensingMethod -eq 'personal') {
 
   # Seat exhaustion and 2FA both surface as a generic non-zero exit but need
   # completely different fixes - say which one it was.
-  # The licensing client exits 0 when it has *processed* the request, not
-  # when it has been given a seat. Unity 2020.3's client ends a personal
-  # activation with "No seat available." / "No license activation found for
-  # this computer." and still exits 0 - see the matching comment in
-  # ubuntu/steps/activate.sh, and the measurements in
-  # .github/workflows/licensing-capability-matrix.yml.
-  if ($global:UNITY_EXIT_CODE -eq 0 -and
-      $ActivateText -match 'No seat available|No license activation found for this computer') {
-    $global:UNITY_EXIT_CODE = 1
-    Write-Host "##[error] Unity processed the activation request but assigned no seat."
-    Write-Host "This happens when the account has no Personal seat available, or when"
-    Write-Host "the editor's licensing client cannot request one (Unity 2020.3 and"
-    Write-Host "older). Use UNITY_SERIAL with a Plus/Pro seat on those versions."
-  }
   if ($global:UNITY_EXIT_CODE -ne 0) {
     Write-PersonalActivationFailureHelp -LogText $ActivationText | Out-Null
   }

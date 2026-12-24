@@ -130,7 +130,26 @@ if [[ "$LICENSING_METHOD" == "file" ]]; then
         --password "$UNITY_PASSWORD" 2>&1 | tee "$ACTIVATE_LOG"
       UNITY_EXIT_CODE=${PIPESTATUS[0]}
 
+      # Same false-success guard as the main personal path below, inside the
+      # loop for the same reason: the client exits 0 having "processed" a
+      # request that assigned no seat (fail now), or having assigned a seat
+      # whose licence file was not written (retry). See that comment.
       if [ "$UNITY_EXIT_CODE" -eq 0 ]; then
+        PERSONAL_OUTCOME="$(unity_personal_client_outcome "$ACTIVATE_LOG")"
+        if [ "$PERSONAL_OUTCOME" = "ok" ]; then
+          break
+        fi
+
+        UNITY_EXIT_CODE=1
+
+        if [ "$PERSONAL_OUTCOME" = "license-file-missing" ] && [ "$ACTIVATE_ATTEMPT" -lt "$ACTIVATE_MAX_ATTEMPTS" ]; then
+          ACTIVATE_RETRY_DELAY="$(unity_license_retry_delay "$ACTIVATE_ATTEMPT")"
+          unity_license_retry_notice "Personal activation" "$ACTIVATE_ATTEMPT" "$ACTIVATE_MAX_ATTEMPTS" "$ACTIVATE_RETRY_DELAY"
+          sleep "$ACTIVATE_RETRY_DELAY"
+          continue
+        fi
+
+        echo "##[error] The fallback processed the activation request but assigned no seat."
         break
       fi
 
@@ -143,14 +162,6 @@ if [[ "$LICENSING_METHOD" == "file" ]]; then
 
       break
     done
-
-    # Same false-success guard as the main personal path below: the client
-    # exits 0 having "processed" a request that assigned no seat.
-    if [ "$UNITY_EXIT_CODE" -eq 0 ] &&
-       grep -qiE "No seat available|No license activation found for this computer" "$ACTIVATE_LOG"; then
-      UNITY_EXIT_CODE=1
-      echo "##[error] The fallback processed the activation request but assigned no seat."
-    fi
 
     if [ "$UNITY_EXIT_CODE" -ne 0 ]; then
       explain_personal_activation_failure "$ACTIVATE_LOG" || true
@@ -304,7 +315,38 @@ elif [[ "$LICENSING_METHOD" == "personal" ]]; then
       --password "$UNITY_PASSWORD" 2>&1 | tee "$ACTIVATE_LOG"
     UNITY_EXIT_CODE=${PIPESTATUS[0]}
 
+    # The licensing client exits 0 when it has *processed* the request, not
+    # when it has actually been given a seat. Unity 2020.3.49f1's client 1.12.1
+    # ends a personal activation with "No seat available." / "No license
+    # activation found for this computer." and still exits 0, so this script
+    # reported "Activation complete." and the build failed later with an
+    # unrelated-looking error. Measured by
+    # .github/workflows/licensing-capability-matrix.yml.
+    #
+    # Checked inside the loop because 6000.x prints the same "No license
+    # activation found" line after assigning the seat ("Status: [200]
+    # ASSIGN_SEAT"), and that case is transient - so it is retried, and only
+    # the no-seat case fails at once. Nothing needs cleaning up between
+    # attempts - see ubuntu/steps/activate.sh's matching comment, and
+    # unity_personal_client_outcome (licensing_method.sh) for both logs.
     if [ "$UNITY_EXIT_CODE" -eq 0 ]; then
+      PERSONAL_OUTCOME="$(unity_personal_client_outcome "$ACTIVATE_LOG")"
+      if [ "$PERSONAL_OUTCOME" = "ok" ]; then
+        break
+      fi
+
+      UNITY_EXIT_CODE=1
+
+      if [ "$PERSONAL_OUTCOME" = "license-file-missing" ] && [ "$ACTIVATE_ATTEMPT" -lt "$ACTIVATE_MAX_ATTEMPTS" ]; then
+        ACTIVATE_RETRY_DELAY="$(unity_license_retry_delay "$ACTIVATE_ATTEMPT")"
+        unity_license_retry_notice "Personal activation" "$ACTIVATE_ATTEMPT" "$ACTIVATE_MAX_ATTEMPTS" "$ACTIVATE_RETRY_DELAY"
+        sleep "$ACTIVATE_RETRY_DELAY"
+        continue
+      fi
+
+      echo "##[error] Unity processed the activation request but assigned no seat."
+      echo "This usually means the account has no Personal seat available -"
+      echo "check https://id.unity.com for seats already in use elsewhere."
       break
     fi
 
@@ -317,22 +359,6 @@ elif [[ "$LICENSING_METHOD" == "personal" ]]; then
 
     break
   done
-
-  # The licensing client exits 0 when it has *processed* the request, not when
-  # it has actually been given a seat. Unity 2020.3.49f1's client 1.12.1 ends a
-  # personal activation with "No seat available." / "No license activation
-  # found for this computer." and still exits 0, so this script reported
-  # "Activation complete." and the build failed later with an
-  # unrelated-looking error. A genuine activation prints a seat assignment
-  # ("Status: [200] ASSIGN_SEAT") instead. Measured by
-  # .github/workflows/licensing-capability-matrix.yml.
-  if [ "$UNITY_EXIT_CODE" -eq 0 ] &&
-     grep -qiE "No seat available|No license activation found for this computer" "$ACTIVATE_LOG"; then
-    UNITY_EXIT_CODE=1
-    echo "##[error] Unity processed the activation request but assigned no seat."
-    echo "This usually means the account has no Personal seat available -"
-    echo "check https://id.unity.com for seats already in use elsewhere."
-  fi
 
   # Seat exhaustion and 2FA both surface as a generic non-zero exit but need
   # completely different fixes - say which one it was.
