@@ -81,4 +81,24 @@ describe('DockerTestOptions', () => {
       expect(help).toContain('UPM_REGISTRY_USER');
     });
   });
+
+  describe('skipActivation', () => {
+    it('defaults to false', async () => {
+      const parser = parserFor([]);
+      DockerTestOptions.configure(parser);
+
+      const argv = await parser.parseAsync();
+
+      expect(argv.skipActivation).toBe(false);
+    });
+
+    it('is set by --skipActivation', async () => {
+      const parser = parserFor(['--skipActivation']);
+      DockerTestOptions.configure(parser);
+
+      const argv = await parser.parseAsync();
+
+      expect(argv.skipActivation).toBe(true);
+    });
+  });
 });

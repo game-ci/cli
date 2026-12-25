@@ -269926,6 +269926,12 @@ class DockerTestOptions {
       demandOption: false,
       default: process.env.UPM_REGISTRY_USER || "",
       defaultDescription: "$UPM_REGISTRY_USER"
+    }).option("skipActivation", {
+      description: String.dedent`Skip the license activation and return-license steps entirely. Useful when an
+        earlier step of the same job already activated the license on this machine and returns it itself.`,
+      type: "boolean",
+      demandOption: false,
+      default: false
     }).option("runAsHostUser", {
       description: String.dedent`Linux only. Run as a user matching the host system's UID/GID instead of the
         container's default root user, so artifacts aren't left root-owned on the host.`,
