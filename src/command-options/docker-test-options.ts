@@ -136,6 +136,16 @@ export class DockerTestOptions implements IOptions {
         default: process.env.UPM_REGISTRY_USER || '',
         defaultDescription: '$UPM_REGISTRY_USER',
       })
+      // Same flag and meaning as `build`'s (BuildOptions); runsteps.sh and
+      // the Windows entrypoint already skip activate/return on SKIP_ACTIVATION
+      // in their RUN_TESTS branch, so only the option was missing here.
+      .option('skipActivation', {
+        description: String.dedent`Skip the license activation and return-license steps entirely. Useful when an
+        earlier step of the same job already activated the license on this machine and returns it itself.`,
+        type: 'boolean',
+        demandOption: false,
+        default: false,
+      })
       .option('runAsHostUser', {
         description: String.dedent`Linux only. Run as a user matching the host system's UID/GID instead of the
         container's default root user, so artifacts aren't left root-owned on the host.`,
