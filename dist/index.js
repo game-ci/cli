@@ -265321,13 +265321,19 @@ var Verbosity;
   Verbosity[Verbosity["veryVerbose"] = 2] = "veryVerbose";
   Verbosity[Verbosity["maxVerbose"] = 3] = "maxVerbose";
 })(Verbosity ||= {});
+var reportedConfigFolder = "";
 var configureLogger = async (verbosity) => {
   const isQuiet = verbosity === -1 /* quiet */;
   const isVerbose = verbosity >= 1 /* verbose */;
   const isVeryVerbose = verbosity >= 2 /* veryVerbose */;
   const isMaxVerbose = verbosity >= 3 /* maxVerbose */;
   const configFolder = `${getHomeDir()}/.game-ci`;
-  fsSyncCompat.ensureDir(configFolder);
+  let configFolderProblem = "";
+  try {
+    fsSyncCompat.ensureDir(configFolder);
+  } catch (error) {
+    configFolderProblem = error instanceof Error ? error.message : String(error);
+  }
   const logFilePath = nodePath.join(configFolder, "game-ci.log");
   const writeToFile = (level, msg) => {
     const now = new Date;
@@ -265415,6 +265421,10 @@ var configureLogger = async (verbosity) => {
     }
   };
   globalThis.log = logger;
+  if (configFolderProblem && configFolder !== reportedConfigFolder) {
+    reportedConfigFolder = configFolder;
+    logger.warning(`Could not create ${configFolder} (${configFolderProblem}); this run has no log file.`);
+  }
 };
 
 // src/middleware/logger-verbosity/index.ts
@@ -270737,7 +270747,7 @@ class Cli2 {
   cliStoragePath;
   cliStorageCanonicalPath;
   cliPath;
-  cliDistPath;
+  cliDistPath = "";
   cliCommand;
   configFileName;
   rawArgs;
@@ -270760,8 +270770,6 @@ class Cli2 {
     this.hostPlatform = process2.platform;
     this.hostOS = process2.platform === "win32" ? "windows" : process2.platform;
     this.cliPath = __dirname3;
-    this.cliDistPath = isCompiledBinary ? EmbeddedAssets.resolve(path.join(__dirname3, "dist")) : path.join(path.dirname(__dirname3), "dist");
-    process2.env.GAME_CI_CLI_DIST_PATH ??= this.cliDistPath;
     this.cliCommand = CliCommand.of(process2.execPath, process2.argv[1]);
     process2.env.GAME_CI_CLI_COMMAND ??= this.cliCommand;
     const build = CliBuild.current();
@@ -270770,10 +270778,16 @@ class Cli2 {
   }
   async setup() {
     await this.configureLogger();
+    this.cliDistPath = this.resolveDistPath();
     this.hostOS = await this.resolveHostOS();
     await this.configureGlobalSettings();
     await this.configureGlobalOptions();
     await this.loadPlugins();
+  }
+  resolveDistPath() {
+    const distPath = isCompiledBinary ? EmbeddedAssets.resolve(path.join(__dirname3, "dist")) : path.join(path.dirname(__dirname3), "dist");
+    process2.env.GAME_CI_CLI_DIST_PATH ??= distPath;
+    return distPath;
   }
   async resolveHostOS() {
     const override = this.readRawFlag("container-os") ?? this.readRawFlag("containerOs");
