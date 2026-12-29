@@ -438,6 +438,110 @@ describe("Cli as a compiled binary, without a writable home", () => {
     expect(stderr).toBe("");
     expect(code).toBe(0);
   }, 60_000);
+
+  it("answers --help without unpacking anything", async () => {
+    const { code, stdout, stderr } = await run("--help");
+
+    expect(stdout).toContain("game-ci build [projectPath]");
+    expect(stderr).toBe("");
+    expect(code).toBe(0);
+  }, 60_000);
+});
+
+describe("Cli help", () => {
+  let workDir: string;
+
+  beforeEach(async () => {
+    workDir = await fs.mkdtemp(path.join(os.tmpdir(), "game-ci-help-"));
+  });
+
+  afterEach(async () => {
+    await fs.rm(workDir, { recursive: true, force: true });
+  });
+
+  // yargs prints the help and exits, which would take the test runner along.
+  const run = (...args: string[]) =>
+    new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(process.execPath, ["run", path.join(process.cwd(), "src", "index.ts"), ...args], {
+        cwd: workDir,
+        env: { ...process.env, HOME: workDir, USERPROFILE: workDir },
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => (stdout += chunk));
+      child.stderr.on("data", (chunk) => (stderr += chunk));
+      child.on("error", reject);
+      child.on("close", (code) => resolve({ code, stdout, stderr }));
+    });
+
+  it("lists every public command with what it does", async () => {
+    const { code, stdout, stderr } = await run("--help");
+
+    for (const [command, description] of [
+      ["config", "GameCI CLI configuration"],
+      ["test [projectPath]", "Runs the tests of a given project"],
+      ["validate [projectPath]", "Validate project source"],
+      ["build [projectPath]", "Builds a given project"],
+      ["activate [projectPath]", "Activates a license"],
+      ["return-license [projectPath]", "Returns a license"],
+      ["build-unity-image [baseOs] [modules]", "Build a Unity editor Docker image"],
+      ["orchestrate [projectPath]", "Run an engine job"],
+      ["deploy <target> [buildPath]", "Deploy a pre-built output"],
+      ["test-runtime [buildPath]", "Run tests against"],
+      ["pseudo-localize [projectPath]", "Inject pseudo-localized"],
+      ["sign [buildPath]", "Sign (and, on macOS, notarize)"],
+    ]) {
+      expect(stdout).toContain(`game-ci ${command} `);
+      expect(stdout).toContain(description);
+    }
+    expect(stderr).toBe("");
+    expect(code).toBe(0);
+  }, 60_000);
+
+  it("lists the options that every command takes", async () => {
+    const { stdout } = await run("--help");
+
+    for (const option of ["--help", "--version", "--quiet", "--verbose", "--config", "--profile", "--plugin"]) {
+      expect(stdout).toContain(option);
+    }
+  }, 60_000);
+
+  it("leaves out what is internal", async () => {
+    const { stdout } = await run("--help");
+
+    for (const internal of ["remote", "logLevel", "homeDir", "cliPath", "hostOS", "cliBuildRelease", workDir]) {
+      expect(stdout).not.toContain(internal);
+    }
+  }, 60_000);
+
+  it.each([["build", "--help"], ["--help", "build"], ["build", "help"]])(
+    "explains one command for `%s %s`",
+    async (...args) => {
+      const { code, stdout, stderr } = await run(...args);
+
+      expect(stdout).toStartWith("game-ci build [projectPath]\n\nBuilds a given project\n");
+      expect(stdout).toContain("Path to the project");
+      expect(stdout).toContain("--engineVersion");
+      expect(stdout).not.toContain("--branch");
+      expect(stdout).not.toContain("game-ci activate");
+      expect(stderr).toBe("");
+      expect(code).toBe(0);
+    },
+    60_000,
+  );
+
+  it("does not ask for a target that the reader came to look up", async () => {
+    const { code, stdout } = await run("deploy", "--help");
+
+    expect(stdout).toStartWith("game-ci deploy <target> [buildPath]\n");
+    expect(code).toBe(0);
+  }, 60_000);
+
+  it("writes nothing to the home folder", async () => {
+    await run("--help");
+
+    expect(await fs.readdir(workDir)).not.toContain(".game-ci");
+  }, 60_000);
 });
 
 describe("Cli config profiles", () => {
