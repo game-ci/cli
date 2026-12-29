@@ -12,8 +12,8 @@ export enum Verbosity {
   maxVerbose = 3,
 }
 
-/** The logger is configured again on every parse; its missing folder is worth one warning. */
-let reportedConfigFolder = '';
+/** The logger is configured again on every parse; a log file it cannot write is worth one warning. */
+let reportedLogFilePath = '';
 
 export const configureLogger = async (verbosity: Verbosity) => {
   // Verbosity
@@ -24,14 +24,22 @@ export const configureLogger = async (verbosity: Verbosity) => {
 
   // Config folder
   const configFolder = `${getHomeDir()}/.game-ci`;
-  let configFolderProblem = '';
+  const logFilePath = nodePath.join(configFolder, 'game-ci.log');
+
+  // Straight to the console: through the logger it would try the file again.
+  const reportUnwritableLogFile = (error: unknown) => {
+    if (isQuiet || reportedLogFilePath === logFilePath) return;
+
+    reportedLogFilePath = logFilePath;
+    const reason = error instanceof Error ? error.message : String(error);
+    console.warn(`[WARN] Could not write ${logFilePath} (${reason}); this run is logged to the console only.`);
+  };
+
   try {
     fs.ensureDir(configFolder);
   } catch (error) {
-    configFolderProblem = error instanceof Error ? error.message : String(error);
+    reportUnwritableLogFile(error);
   }
-
-  const logFilePath = nodePath.join(configFolder, 'game-ci.log');
 
   // Create a simple logger that writes to console and file
   const writeToFile = (level: string, msg: string) => {
@@ -40,8 +48,8 @@ export const configureLogger = async (verbosity: Verbosity) => {
     const line = `${timestamp} [${level}] ${msg}\n`;
     try {
       nodeFs.appendFileSync(logFilePath, line);
-    } catch {
-      // Silently fail file writes
+    } catch (error) {
+      reportUnwritableLogFile(error);
     }
   };
 
@@ -149,9 +157,4 @@ export const configureLogger = async (verbosity: Verbosity) => {
   };
 
   (globalThis as any).log = logger;
-
-  if (configFolderProblem && configFolder !== reportedConfigFolder) {
-    reportedConfigFolder = configFolder;
-    logger.warning(`Could not create ${configFolder} (${configFolderProblem}); this run has no log file.`);
-  }
 };

@@ -122,8 +122,8 @@ describe('logger without a writable home', () => {
 
     (globalThis as any).log.warning('still here');
 
-    expect(warnings[0]).toContain(`Could not create ${home}/.game-ci`);
-    expect(warnings[0]).toContain('no log file');
+    expect(warnings[0]).toContain(`Could not write ${path.join(home, '.game-ci', 'game-ci.log')}`);
+    expect(warnings[0]).toContain('logged to the console only');
     expect(warnings[1]).toBe('[WARN] still here');
   });
 
@@ -134,8 +134,23 @@ describe('logger without a writable home', () => {
     expect(warnings).toHaveLength(1);
   });
 
+  it('says so when the folder is there but the log file cannot be written', async () => {
+    fs.rmSync(path.join(home, '.game-ci'));
+    // A folder in place of the file fails for root too, unlike permissions.
+    fs.mkdirSync(path.join(home, '.game-ci', 'game-ci.log'), { recursive: true });
+    await configureLogger(Verbosity.normal);
+
+    (globalThis as any).log.warning('first');
+    (globalThis as any).log.warning('second');
+
+    expect(warnings).toHaveLength(3);
+    expect(warnings[0]).toContain('logged to the console only');
+    expect(warnings.slice(1)).toEqual(['[WARN] first', '[WARN] second']);
+  });
+
   it('stays silent about it when quiet', async () => {
     await configureLogger(Verbosity.quiet);
+    (globalThis as any).log.info('nobody asked');
 
     expect(warnings).toEqual([]);
   });

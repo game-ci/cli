@@ -265321,20 +265321,26 @@ var Verbosity;
   Verbosity[Verbosity["veryVerbose"] = 2] = "veryVerbose";
   Verbosity[Verbosity["maxVerbose"] = 3] = "maxVerbose";
 })(Verbosity ||= {});
-var reportedConfigFolder = "";
+var reportedLogFilePath = "";
 var configureLogger = async (verbosity) => {
   const isQuiet = verbosity === -1 /* quiet */;
   const isVerbose = verbosity >= 1 /* verbose */;
   const isVeryVerbose = verbosity >= 2 /* veryVerbose */;
   const isMaxVerbose = verbosity >= 3 /* maxVerbose */;
   const configFolder = `${getHomeDir()}/.game-ci`;
-  let configFolderProblem = "";
+  const logFilePath = nodePath.join(configFolder, "game-ci.log");
+  const reportUnwritableLogFile = (error) => {
+    if (isQuiet || reportedLogFilePath === logFilePath)
+      return;
+    reportedLogFilePath = logFilePath;
+    const reason = error instanceof Error ? error.message : String(error);
+    console.warn(`[WARN] Could not write ${logFilePath} (${reason}); this run is logged to the console only.`);
+  };
   try {
     fsSyncCompat.ensureDir(configFolder);
   } catch (error) {
-    configFolderProblem = error instanceof Error ? error.message : String(error);
+    reportUnwritableLogFile(error);
   }
-  const logFilePath = nodePath.join(configFolder, "game-ci.log");
   const writeToFile = (level, msg) => {
     const now = new Date;
     const timestamp = `${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}:${now.getSeconds().toString().padStart(2, "0")}`;
@@ -265342,7 +265348,9 @@ var configureLogger = async (verbosity) => {
 `;
     try {
       nodeFs.appendFileSync(logFilePath, line);
-    } catch {}
+    } catch (error) {
+      reportUnwritableLogFile(error);
+    }
   };
   const formatArgs = (msg, args) => {
     const parts = [typeof msg === "string" ? msg : inspect(msg)];
@@ -265421,10 +265429,6 @@ var configureLogger = async (verbosity) => {
     }
   };
   globalThis.log = logger;
-  if (configFolderProblem && configFolder !== reportedConfigFolder) {
-    reportedConfigFolder = configFolder;
-    logger.warning(`Could not create ${configFolder} (${configFolderProblem}); this run has no log file.`);
-  }
 };
 
 // src/middleware/logger-verbosity/index.ts
