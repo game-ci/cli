@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parse } from 'yaml';
 
-type Job = { needs?: string | string[]; steps?: { run?: string; env?: Record<string, string> }[] };
+type Job = { if?: string; needs?: string | string[]; steps?: { run?: string; env?: Record<string, string> }[] };
 
 const WORKFLOWS = path.resolve(import.meta.dirname, '../.github/workflows');
 
@@ -32,6 +32,10 @@ describe.each(GATES)('$gate of $file', ({ file, gate }) => {
     });
     return { status, stdout };
   };
+
+  it('runs whatever its suites did, as a skipped gate counts as passed', () => {
+    expect(jobs[gate]?.if).toBe('always()');
+  });
 
   it('reads the results of the jobs it needs', () => {
     expect(step?.env?.NEEDS).toBe('${{ toJSON(needs) }}');
