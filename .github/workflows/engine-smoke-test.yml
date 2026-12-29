@@ -700,15 +700,22 @@ jobs:
   # blocks every path-scoped PR, which would defeat the filtering.
   smoke-gate:
     name: Engine smoke gate
-    needs: [unity-build, unity-abort-message, godot-build, unreal-build, protocol-tests]
+    needs: [changes, unity-build, unity-abort-message, godot-build, unreal-build, protocol-tests]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Verify no engine smoke test failed
+      - name: Verify every engine smoke test passed or was skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          if [ "${{ contains(needs.*.result, 'failure') }}" = "true" ]; then
-            echo "An engine smoke test failed."
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+
+          # See tests-gate in tests.yml for why this names the good results.
+          not_passed="$(jq -r '[to_entries[] | select(.value.result | IN("success", "skipped") | not) | .key] | join(", ")' <<< "$NEEDS")"
+          if [ -n "$not_passed" ]; then
+            echo "::error::Did not pass: $not_passed"
             exit 1
           fi
+
           echo "All engine smoke tests that ran are green."

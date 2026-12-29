@@ -166,10 +166,17 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Verify no real-project example failed
+      - name: Verify every real-project example passed or was skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          if [ "${{ contains(needs.*.result, 'failure') }}" = "true" ]; then
-            echo "A real-project example build failed."
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+
+          # See tests-gate in tests.yml for why this names the good results.
+          not_passed="$(jq -r '[to_entries[] | select(.value.result | IN("success", "skipped") | not) | .key] | join(", ")' <<< "$NEEDS")"
+          if [ -n "$not_passed" ]; then
+            echo "::error::Did not pass: $not_passed"
             exit 1
           fi
+
           echo "All real-project examples that ran are green."
