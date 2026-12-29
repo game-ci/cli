@@ -514,10 +514,10 @@ describe("Cli help", () => {
     }
   }, 60_000);
 
-  it.each([["build", "--help"], ["--help", "build"], ["build", "help"]])(
-    "explains one command for `%s %s`",
-    async (...args) => {
-      const { code, stdout, stderr } = await run(...args);
+  it.each(["build --help", "--help build", "build help"])(
+    "explains one command for `%s`",
+    async (args) => {
+      const { code, stdout, stderr } = await run(...args.split(" "));
 
       expect(stdout).toStartWith("game-ci build [projectPath]\n\nBuilds a given project\n");
       expect(stdout).toContain("Path to the project");
