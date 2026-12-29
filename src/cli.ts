@@ -17,6 +17,19 @@ import { EmbeddedAssets } from "./model/embedded-assets.ts";
 import { Docker } from "./model/docker.ts";
 import { SecretRedaction } from "./model/secret-redaction.ts";
 
+const loggingOptions = {
+  quiet: { alias: "q", description: "Suppress all output", type: "boolean", demandOption: false, default: false },
+  verbose: { alias: "v", description: "Enable verbose logging", type: "boolean", demandOption: false, default: false },
+  veryVerbose: {
+    alias: "vv",
+    description: "Enable very verbose logging",
+    type: "boolean",
+    demandOption: false,
+    default: false,
+  },
+  maxVerbose: { alias: "vvv", description: "Enable debug logging", type: "boolean", demandOption: false, default: false },
+} as const;
+
 export class Cli {
   private readonly yargs: ReturnType<typeof yargs>;
   private readonly cliStoragePath: string;
@@ -67,6 +80,7 @@ export class Cli {
     this.hostOS = await this.resolveHostOS();
     await this.configureGlobalSettings();
     await this.configureGlobalOptions();
+    this.configureInternalDefaults();
     await this.loadPlugins();
   }
 
@@ -232,42 +246,43 @@ export class Cli {
 
   private async configureLogger() {
     await this.nonStrict(async () => {
-      await this.yargs
-        .options("quiet", {
-          alias: "q",
-          description: "Suppress all output",
-          type: "boolean",
-          demandOption: false,
-          default: false,
-        })
-        .options("verbose", {
-          alias: "v",
-          description: "Enable verbose logging",
-          type: "boolean",
-          demandOption: false,
-          default: false,
-        })
-        .options("veryVerbose", {
-          alias: "vv",
-          description: "Enable very verbose logging",
-          type: "boolean",
-          demandOption: false,
-          default: false,
-        })
-        .options("maxVerbose", {
-          alias: "vvv",
-          description: "Enable debug logging",
-          demandOption: false,
-          type: "boolean",
-          default: false,
-        })
-        .default([{ logLevel: "placeholder" }, { logLevelName: "placeholder" }])
+      this.yargs
+        .options(loggingOptions)
         // The first parse is the one that answers --version; left to yargs, it
         // reports package.json's version, which releases do not bump.
         .version(CliBuild.describe(CliBuild.current()))
-        .middleware([configureLogger], true)
-        .parseAsync();
+        .middleware([configureLogger], true);
+
+      if (await this.isHelpRequested()) await this.describeCommands();
+
+      await this.yargs.default([{ logLevel: "placeholder" }, { logLevelName: "placeholder" }]).parseAsync();
     });
+  }
+
+  /** Reads the arguments the way yargs does, so `--help`, `help` and `--help=false` mean the same in both. */
+  private async isHelpRequested(): Promise<boolean> {
+    const { help, _: words } = await yargs(this.rawArgs)
+      .options(loggingOptions)
+      .boolean("help")
+      .help(false)
+      .version(false)
+      .parseAsync();
+
+    return Boolean(help) || words.at(-1) === "help";
+  }
+
+  /**
+   * The first parse answers a request for help, so it has to know the commands
+   * by then. Every other run registers them after the plugins are loaded.
+   */
+  private async describeCommands() {
+    this.configureGlobalOptions();
+    this.yargs
+      .scriptName("game-ci")
+      // yargs' ESM build wraps in the middle of a word.
+      .wrap(null)
+      .epilogue("for more information, find our manual at https://game.ci/docs/cli");
+    await new CliCommands(this.yargs as any, () => {}).registerAll();
   }
 
   protected configureGlobalSettings() {
@@ -285,7 +300,6 @@ export class Cli {
       .help(false) // Fixes broken `_handle` in yargs 17.0.0
       .version(false) // Fixes broken `_handle` in yargs 17.0.0
       .showHelpOnFail(false) // Fixes broken `_handle` in yargs 17.0.0
-      .epilogue("for more information, find our manual at https://game.ci/docs/cli")
       .middleware([])
       .exitProcess(true) // Fixes broken `_handle` in yargs 17.0.0
       .strict(true)
@@ -346,6 +360,17 @@ export class Cli {
 
         return this.loadConfig(configPath);
       })
+      .option("containerOs", {
+        description:
+          "Which Docker container OS to target for local builds: auto (ask the Docker daemon), linux, or windows.",
+        type: "string",
+        default: "auto",
+      });
+  }
+
+  /** What the CLI finds out by itself and hands to every command. Not for the user, so `--help` leaves it out. */
+  protected configureInternalDefaults() {
+    this.yargs
       .default("homeDir", this.homeDir)
       .default("runnerTempPath", process.env.RUNNER_TEMP ?? "")
       .default("currentWorkDir", this.currentWorkDir)
@@ -367,13 +392,7 @@ export class Cli {
       .default("cliStoragePath", this.cliStoragePath)
       .default("isRunningLocally", this.isRunningLocally)
       .default("hostPlatform", this.hostPlatform)
-      .default("hostOS", this.hostOS)
-      .option("containerOs", {
-        description:
-          "Which Docker container OS to target for local builds: auto (ask the Docker daemon), linux, or windows.",
-        type: "string",
-        default: "auto",
-      });
+      .default("hostOS", this.hostOS);
   }
 
   private async getPreCommandOptions() {

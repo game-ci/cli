@@ -189,7 +189,7 @@ export class CliCommands {
           ProjectOptions.preConfigure(yargs);
           this.register(yargs);
         })
-        .command("otherSubCommand", "Other sub command", async (yargs: YargsInstance) => {
+        .command("otherSubCommand", false, async (yargs: YargsInstance) => {
           // Todo - implement all subcommands
           ProjectOptions.preConfigure(yargs);
           this.register(yargs);
