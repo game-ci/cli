@@ -121,6 +121,15 @@ jobs:
           expected="$RELEASE (commit $(git rev-parse HEAD | cut -c1-12))"
           actual="$(./pkg/${{ matrix.binary }} --version | tr -d '\r')"
           [ "$actual" = "$expected" ] || { echo "::error::--version reports '$actual', expected '$expected'"; exit 1; }
+
+          # Only a command unpacks the embedded assets. This one then stops
+          # at the empty folder, which holds no engine; what counts is that
+          # the unpacking was completed. RUNNER_TEMP is a path that both
+          # bash and a Windows binary can read.
+          assets_home="$RUNNER_TEMP/assets-home"
+          mkdir -p "$assets_home/empty"
+          output="$(HOME="$assets_home" ./pkg/${{ matrix.binary }} activate "$assets_home/empty" 2>&1)" || true
+          [ -n "$(find "$assets_home/.game-ci/assets" -name .complete)" ] || { echo "$output"; echo "::error::the embedded assets were not unpacked"; exit 1; }
         shell: bash
 
       - name: Package archive (unix)

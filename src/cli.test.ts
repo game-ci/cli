@@ -374,6 +374,72 @@ describe("Cli env var option mapping", () => {
   }, 60_000);
 });
 
+// The CLI takes itself for a compiled binary when its runtime is not called
+// "bun", so a renamed copy of bun runs the compiled path without a compile.
+describe("Cli as a compiled binary, without a writable home", () => {
+  let installDir: string;
+  let home: string;
+
+  beforeEach(async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "game-ci-compiled-"));
+    installDir = path.join(root, "install");
+    home = path.join(root, "home");
+    await fs.mkdir(installDir);
+    await fs.mkdir(home);
+    // A file where the folder should go fails for root too, unlike permissions.
+    await fs.writeFile(path.join(home, ".game-ci"), "not a directory");
+    await fs.copyFile(process.execPath, path.join(installDir, "game-ci"), fs.constants.COPYFILE_FICLONE);
+  });
+
+  afterEach(async () => {
+    await fs.rm(path.dirname(installDir), { recursive: true, force: true });
+  });
+
+  const run = (...args: string[]) =>
+    new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const { GAME_CI_DIST_PATH: _, ...env } = process.env;
+      const child = spawn(
+        path.join(installDir, "game-ci"),
+        ["run", path.join(process.cwd(), "src", "index.ts"), ...args],
+        { env: { ...env, HOME: home, USERPROFILE: home } },
+      );
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => (stdout += chunk));
+      child.stderr.on("data", (chunk) => (stderr += chunk));
+      child.on("error", reject);
+      child.on("close", (code) => resolve({ code, stdout, stderr }));
+    });
+
+  it("falls back to the dist/ beside it, and says so", async () => {
+    const siblingDist = path.join(installDir, "dist");
+    await fs.mkdir(siblingDist);
+
+    const { stderr } = await run("activate", installDir);
+
+    expect(stderr).toContain(`falling back to ${siblingDist}`);
+    // The command itself was reached: an empty folder holds no engine.
+    expect(stderr).toContain("Engine not detected");
+    expect(stderr).not.toContain("log is not defined");
+  }, 60_000);
+
+  it("explains what to do when there is no dist/ beside it", async () => {
+    const { code, stderr } = await run("activate", installDir);
+
+    expect(stderr).toContain("Set GAME_CI_DIST_PATH to");
+    expect(stderr).not.toContain("log is not defined");
+    expect(code).toBe(1);
+  }, 60_000);
+
+  it("answers --version without unpacking anything", async () => {
+    const { code, stdout, stderr } = await run("--version");
+
+    expect(stdout.trim()).toBe("source checkout");
+    expect(stderr).toBe("");
+    expect(code).toBe(0);
+  }, 60_000);
+});
+
 describe("Cli config profiles", () => {
   // Mirrors the ProjectSettings setup used in the env-var mapping tests
   // above - `activate` needs a real-looking Unity project dir, outside git.
