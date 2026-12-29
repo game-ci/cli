@@ -1,4 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { configureLogger, Verbosity } from './index.ts';
 
 describe('logger groups', () => {
@@ -87,5 +90,46 @@ describe('logger error formatting', () => {
 
     expect(errorLines.some((line) => line.includes('something specific broke'))).toBe(true);
     expect(errorLines.some((line) => line.trim() === '[ERROR] {}')).toBe(false);
+  });
+});
+
+describe('logger without a writable home', () => {
+  const originalHome = process.env.HOME;
+  const originalConsoleWarn = console.warn;
+  let home: string;
+  let warnings: string[] = [];
+
+  beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'game-ci-logger-test-'));
+    // A file where the folder should go fails for root too, unlike permissions.
+    fs.writeFileSync(path.join(home, '.game-ci'), 'not a directory');
+    process.env.HOME = home;
+    warnings = [];
+    console.warn = mock((...args: any[]) => {
+      warnings.push(args.join(' '));
+    });
+  });
+
+  afterEach(() => {
+    console.warn = originalConsoleWarn;
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it('keeps logging to the console, and says why there is no log file', async () => {
+    await configureLogger(Verbosity.normal);
+
+    (globalThis as any).log.warning('still here');
+
+    expect(warnings[0]).toContain(`Could not create ${home}/.game-ci`);
+    expect(warnings[0]).toContain('no log file');
+    expect(warnings[1]).toBe('[WARN] still here');
+  });
+
+  it('stays silent about it when quiet', async () => {
+    await configureLogger(Verbosity.quiet);
+
+    expect(warnings).toEqual([]);
   });
 });
