@@ -40,6 +40,9 @@ jobs:
               - 'package.json'
               - 'bunfig.toml'
               - '.github/workflows/tests.yml'
+              # scripts/ci-gates.test.ts reads the gates of these two.
+              - '.github/workflows/engine-smoke-test.yml'
+              - '.github/workflows/real-project-examples.yml'
             orchestrator:
               - 'plugins/orchestrator/**'
               - '.github/workflows/tests.yml'
@@ -536,7 +539,7 @@ jobs:
     secrets: inherit
 
   # Aggregate gate: stays green when a suite is legitimately skipped, but
-  # fails if any suite that DID run failed. Branch protection should
+  # fails if any other suite did not pass. Branch protection should
   # require this single check rather than the individual suites above -
   # otherwise a skipped-but-required job blocks every scoped PR.
   tests-gate:
@@ -546,25 +549,26 @@ jobs:
     # is leaked, or when its own control cell cannot activate - the last of
     # which means the account is the variable and the run is inconclusive
     # rather than green.
-    needs: [tests, macos-install-smoke-test, unity-tests, orchestrator-tests, orchestrator-integration, licensing-matrix]
+    # changes is needed too: when it fails, every suite reads as skipped.
+    needs: [changes, tests, macos-install-smoke-test, unity-tests, orchestrator-tests, orchestrator-integration, licensing-matrix]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Verify no suite failed
+      - name: Verify every suite passed or was skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo "Suite results: ${{ join(needs.*.result, ' ') }}"
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
 
-          # Cancelled is checked alongside failed, not ignored. A licensing
-          # matrix job that is cancelled while queued - a manual dispatch
-          # supersedes a pending run in the same concurrency group, which is how
-          # seats are kept from being contended - is a suite that did not run,
-          # and "did not run" must not read as "found nothing wrong". That is
-          # the exact failure mode this workflow was rebuilt to remove, and the
-          # aggregate gate is where it would otherwise reappear.
-          if [ "${{ contains(needs.*.result, 'failure') }}" = "true" ] ||
-             [ "${{ contains(needs.*.result, 'cancelled') }}" = "true" ]; then
-            echo "A test suite failed or was cancelled."
+          # Only what passed, or was rightly skipped, counts as green. A suite
+          # can also end "cancelled" (a manual dispatch supersedes a queued
+          # licensing matrix) or "abandoned" (no runner took the job), and
+          # "did not run" must not read as "found nothing wrong". So this names
+          # the good results, not the bad ones: a result it does not know fails.
+          not_passed="$(jq -r '[to_entries[] | select(.value.result | IN("success", "skipped") | not) | .key] | join(", ")' <<< "$NEEDS")"
+          if [ -n "$not_passed" ]; then
+            echo "::error::Did not pass: $not_passed"
             exit 1
           fi
 
