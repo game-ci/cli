@@ -14,8 +14,7 @@ const GATES = [
   { file: 'real-project-examples.yml', gate: 'real-project-gate' },
 ];
 
-const readJobs = (file: string): Record<string, Job> =>
-  parse(fs.readFileSync(path.join(WORKFLOWS, file), 'utf8')).jobs;
+const readJobs = (file: string): Record<string, Job> => parse(fs.readFileSync(path.join(WORKFLOWS, file), 'utf8')).jobs;
 
 describe.each(GATES)('$gate of $file', ({ file, gate }) => {
   const jobs = readJobs(file);
