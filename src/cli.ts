@@ -22,7 +22,7 @@ export class Cli {
   private readonly cliStoragePath: string;
   private readonly cliStorageCanonicalPath: string;
   private readonly cliPath: string;
-  private readonly cliDistPath: string;
+  private cliDistPath = "";
   private readonly cliCommand: string;
   private readonly configFileName!: string;
   private readonly rawArgs: string[];
@@ -48,25 +48,7 @@ export class Cli {
     this.hostOS = process.platform === "win32" ? "windows" : process.platform;
 
     this.cliPath = __dirname;
-    // Dev mode: __dirname is <repo>/src, so dist/ is a sibling of its parent
-    // (<repo>/dist), and the working tree's own assets are used directly so
-    // edits to them take effect without a rebuild.
-    //
-    // Compiled binary: the assets are embedded in the binary and extracted to
-    // a content-addressed cache (see EmbeddedAssets). __dirname is wherever
-    // the executable sits on disk, which is where dist/ used to have to be
-    // shipped as a sibling - still passed as the fallback for installs made
-    // from a release archive, or when the cache can't be written.
-    // See game-ci/cli#73.
-    this.cliDistPath = isCompiledBinary
-      ? EmbeddedAssets.resolve(path.join(__dirname, "dist"))
-      : path.join(path.dirname(__dirname), "dist");
-
-    // Workspace plugins such as the orchestrator need the same platform
-    // scripts and builder assets as the CLI. Expose their resolved location
-    // so plugin code does not guess from the caller's working directory.
-    process.env.GAME_CI_CLI_DIST_PATH ??= this.cliDistPath;
-    // And how to run this CLI again, e.g. for the orchestrator's remote-cli
+    // How to run this CLI again, e.g. for the orchestrator's remote-cli
     // commands on a host build.
     this.cliCommand = CliCommand.of(process.execPath, process.argv[1]);
     process.env.GAME_CI_CLI_COMMAND ??= this.cliCommand;
@@ -81,10 +63,35 @@ export class Cli {
 
   public async setup() {
     await this.configureLogger();
+    this.cliDistPath = this.resolveDistPath();
     this.hostOS = await this.resolveHostOS();
     await this.configureGlobalSettings();
     await this.configureGlobalOptions();
     await this.loadPlugins();
+  }
+
+  /** Runs after configureLogger: unpacking the assets can fail, and then warns through `log`. */
+  private resolveDistPath(): string {
+    // Dev mode: __dirname is <repo>/src, so dist/ is a sibling of its parent
+    // (<repo>/dist), and the working tree's own assets are used directly so
+    // edits to them take effect without a rebuild.
+    //
+    // Compiled binary: the assets are embedded in the binary and extracted to
+    // a content-addressed cache (see EmbeddedAssets). __dirname is wherever
+    // the executable sits on disk, which is where dist/ used to have to be
+    // shipped as a sibling - still passed as the fallback for installs made
+    // from a release archive, or when the cache can't be written.
+    // See game-ci/cli#73.
+    const distPath = isCompiledBinary
+      ? EmbeddedAssets.resolve(path.join(__dirname, "dist"))
+      : path.join(path.dirname(__dirname), "dist");
+
+    // Workspace plugins such as the orchestrator need the same platform
+    // scripts and builder assets as the CLI. Expose their resolved location
+    // so plugin code does not guess from the caller's working directory.
+    process.env.GAME_CI_CLI_DIST_PATH ??= distPath;
+
+    return distPath;
   }
 
   /**

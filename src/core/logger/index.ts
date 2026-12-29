@@ -12,6 +12,9 @@ export enum Verbosity {
   maxVerbose = 3,
 }
 
+/** The logger is configured again on every parse; its missing folder is worth one warning. */
+let reportedConfigFolder = '';
+
 export const configureLogger = async (verbosity: Verbosity) => {
   // Verbosity
   const isQuiet = verbosity === Verbosity.quiet;
@@ -21,7 +24,12 @@ export const configureLogger = async (verbosity: Verbosity) => {
 
   // Config folder
   const configFolder = `${getHomeDir()}/.game-ci`;
-  fs.ensureDir(configFolder);
+  let configFolderProblem = '';
+  try {
+    fs.ensureDir(configFolder);
+  } catch (error) {
+    configFolderProblem = error instanceof Error ? error.message : String(error);
+  }
 
   const logFilePath = nodePath.join(configFolder, 'game-ci.log');
 
@@ -141,4 +149,9 @@ export const configureLogger = async (verbosity: Verbosity) => {
   };
 
   (globalThis as any).log = logger;
+
+  if (configFolderProblem && configFolder !== reportedConfigFolder) {
+    reportedConfigFolder = configFolder;
+    logger.warning(`Could not create ${configFolder} (${configFolderProblem}); this run has no log file.`);
+  }
 };

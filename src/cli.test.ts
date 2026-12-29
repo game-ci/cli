@@ -415,16 +415,16 @@ describe("Cli as a compiled binary, without a writable home", () => {
     const siblingDist = path.join(installDir, "dist");
     await fs.mkdir(siblingDist);
 
-    const { code, stdout, stderr } = await run("--help");
+    const { stderr } = await run("activate", installDir);
 
     expect(stderr).toContain(`falling back to ${siblingDist}`);
+    // The command itself was reached: an empty folder holds no engine.
+    expect(stderr).toContain("Engine not detected");
     expect(stderr).not.toContain("log is not defined");
-    expect(stdout).toContain("game-ci");
-    expect(code).toBe(0);
   }, 60_000);
 
   it("explains what to do when there is no dist/ beside it", async () => {
-    const { code, stderr } = await run("--help");
+    const { code, stderr } = await run("activate", installDir);
 
     expect(stderr).toContain("Set GAME_CI_DIST_PATH to");
     expect(stderr).not.toContain("log is not defined");
@@ -432,8 +432,9 @@ describe("Cli as a compiled binary, without a writable home", () => {
   }, 60_000);
 
   it("answers --version without unpacking anything", async () => {
-    const { code, stderr } = await run("--version");
+    const { code, stdout, stderr } = await run("--version");
 
+    expect(stdout.trim()).toBe("source checkout");
     expect(stderr).toBe("");
     expect(code).toBe(0);
   }, 60_000);

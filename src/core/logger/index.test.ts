@@ -127,6 +127,13 @@ describe('logger without a writable home', () => {
     expect(warnings[1]).toBe('[WARN] still here');
   });
 
+  it('says so once, however often it is configured', async () => {
+    await configureLogger(Verbosity.normal);
+    await configureLogger(Verbosity.normal);
+
+    expect(warnings).toHaveLength(1);
+  });
+
   it('stays silent about it when quiet', async () => {
     await configureLogger(Verbosity.quiet);
 
