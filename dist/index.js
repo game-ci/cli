@@ -266463,7 +266463,7 @@ class ProjectOptions {
       if (homeDir === null)
         throw new Error("Could not determine home directory");
       return arg.replace(/^~/, homeDir).replace(/\/$/, "");
-    }).default("engine", "").default("engineVersion", "").middleware([engineDetection], true).default("branch", "").middleware([vcsDetection], true);
+    }).default("engine", "").describe("engine", "Engine of the project; detected when left out").default("engineVersion", "").describe("engineVersion", "Version of the engine; detected when left out").middleware([engineDetection], true).default("branch", "").hide("branch").middleware([vcsDetection], true);
   }
   static async configure(yargs) {}
 }
@@ -266577,7 +266577,7 @@ class CliCommands {
       }).command("build [projectPath]", false, async (yargs) => {
         ProjectOptions.preConfigure(yargs);
         this.register(yargs);
-      }).command("otherSubCommand", "Other sub command", async (yargs) => {
+      }).command("otherSubCommand", false, async (yargs) => {
         ProjectOptions.preConfigure(yargs);
         this.register(yargs);
       });
@@ -270745,6 +270745,18 @@ class EmbeddedAssets {
 // src/cli.ts
 init_docker();
 init_secret_redaction();
+var loggingOptions = {
+  quiet: { alias: "q", description: "Suppress all output", type: "boolean", demandOption: false, default: false },
+  verbose: { alias: "v", description: "Enable verbose logging", type: "boolean", demandOption: false, default: false },
+  veryVerbose: {
+    alias: "vv",
+    description: "Enable very verbose logging",
+    type: "boolean",
+    demandOption: false,
+    default: false
+  },
+  maxVerbose: { alias: "vvv", description: "Enable debug logging", type: "boolean", demandOption: false, default: false }
+};
 
 class Cli2 {
   yargs;
@@ -270786,6 +270798,7 @@ class Cli2 {
     this.hostOS = await this.resolveHostOS();
     await this.configureGlobalSettings();
     await this.configureGlobalOptions();
+    this.configureInternalDefaults();
     await this.loadPlugins();
   }
   resolveDistPath() {
@@ -270863,32 +270876,20 @@ class Cli2 {
   }
   async configureLogger() {
     await this.nonStrict(async () => {
-      await this.yargs.options("quiet", {
-        alias: "q",
-        description: "Suppress all output",
-        type: "boolean",
-        demandOption: false,
-        default: false
-      }).options("verbose", {
-        alias: "v",
-        description: "Enable verbose logging",
-        type: "boolean",
-        demandOption: false,
-        default: false
-      }).options("veryVerbose", {
-        alias: "vv",
-        description: "Enable very verbose logging",
-        type: "boolean",
-        demandOption: false,
-        default: false
-      }).options("maxVerbose", {
-        alias: "vvv",
-        description: "Enable debug logging",
-        demandOption: false,
-        type: "boolean",
-        default: false
-      }).default([{ logLevel: "placeholder" }, { logLevelName: "placeholder" }]).version(CliBuild.describe(CliBuild.current())).middleware([configureLogger2], true).parseAsync();
+      this.yargs.options(loggingOptions).version(CliBuild.describe(CliBuild.current())).middleware([configureLogger2], true);
+      if (await this.isHelpRequested())
+        await this.describeCommands();
+      await this.yargs.default([{ logLevel: "placeholder" }, { logLevelName: "placeholder" }]).parseAsync();
     });
+  }
+  async isHelpRequested() {
+    const { help, _: words } = await yargs_default(this.rawArgs).options(loggingOptions).boolean("help").help(false).version(false).parseAsync();
+    return Boolean(help) || words.at(-1) === "help";
+  }
+  async describeCommands() {
+    this.configureGlobalOptions();
+    this.yargs.scriptName("game-ci").wrap(null).epilogue("for more information, find our manual at https://game.ci/docs/cli");
+    await new CliCommands(this.yargs, () => {}).registerAll();
   }
   configureGlobalSettings() {
     const defaultCanonicalPath = `${this.cliStorageCanonicalPath}/${this.configFileName}`;
@@ -270898,7 +270899,7 @@ class Cli2 {
       "negation-prefix": false,
       "strip-aliased": true,
       "strip-dashed": true
-    }).fail(Cli2.handleFailure).help(false).version(false).showHelpOnFail(false).epilogue("for more information, find our manual at https://game.ci/docs/cli").middleware([]).exitProcess(true).strict(true).env("GAME_CI");
+    }).fail(Cli2.handleFailure).help(false).version(false).showHelpOnFail(false).middleware([]).exitProcess(true).strict(true).env("GAME_CI");
   }
   configureGlobalOptions() {
     const defaultAbsolutePath = `${this.cliStoragePath}/${this.configFileName}`;
@@ -270917,7 +270918,14 @@ class Cli2 {
     }).config("config", `default: .game-ci.yml`, (override) => {
       const configPath = override || defaultAbsolutePath;
       return this.loadConfig(configPath);
-    }).default("homeDir", this.homeDir).default("runnerTempPath", process2.env.RUNNER_TEMP ?? "").default("currentWorkDir", this.currentWorkDir).default("cliPath", this.cliPath).default("cliDistPath", this.cliDistPath).default("cliCommand", this.cliCommand).option("cliBuildRelease", {
+    }).option("containerOs", {
+      description: "Which Docker container OS to target for local builds: auto (ask the Docker daemon), linux, or windows.",
+      type: "string",
+      default: "auto"
+    });
+  }
+  configureInternalDefaults() {
+    this.yargs.default("homeDir", this.homeDir).default("runnerTempPath", process2.env.RUNNER_TEMP ?? "").default("currentWorkDir", this.currentWorkDir).default("cliPath", this.cliPath).default("cliDistPath", this.cliDistPath).default("cliCommand", this.cliCommand).option("cliBuildRelease", {
       description: "Internal: host CLI build release identity for remote builder downloads",
       type: "string",
       default: process2.env.GAME_CI_CLI_BUILD_RELEASE ?? "",
@@ -270927,11 +270935,7 @@ class Cli2 {
       type: "string",
       default: process2.env.GAME_CI_CLI_BUILD_COMMIT ?? "",
       hidden: true
-    }).default("cliStoragePath", this.cliStoragePath).default("isRunningLocally", this.isRunningLocally).default("hostPlatform", this.hostPlatform).default("hostOS", this.hostOS).option("containerOs", {
-      description: "Which Docker container OS to target for local builds: auto (ask the Docker daemon), linux, or windows.",
-      type: "string",
-      default: "auto"
-    });
+    }).default("cliStoragePath", this.cliStoragePath).default("isRunningLocally", this.isRunningLocally).default("hostPlatform", this.hostPlatform).default("hostOS", this.hostOS);
   }
   async getPreCommandOptions() {
     let options = {};

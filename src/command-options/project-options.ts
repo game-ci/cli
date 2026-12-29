@@ -26,9 +26,12 @@ export class ProjectOptions implements IOptions {
         return arg.replace(/^~/, homeDir).replace(/\/$/, '');
       })
       .default('engine', '')
+      .describe('engine', 'Engine of the project; detected when left out')
       .default('engineVersion', '')
+      .describe('engineVersion', 'Version of the engine; detected when left out')
       .middleware([engineDetection], true)
       .default('branch', '')
+      .hide('branch')
       .middleware([vcsDetection], true);
   }
 
