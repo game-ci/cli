@@ -1,5 +1,5 @@
 import { describe, it, expect, mock, afterEach, beforeAll, afterAll } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UnityProject } from '../../model/unity/project/unity-project.ts';
@@ -84,6 +84,28 @@ function stubCollaborators() {
   warningMock = mock(() => {});
   (globalThis as any).log.warning = warningMock;
 }
+
+describe('UnityBuildCommand without Library generations', () => {
+  it.each([undefined, 'off'])('discards a stale generation receipt before Unity runs, with policy %p', async (policy) => {
+    stubCollaborators();
+    const projectPath = mkdtempSync(join(tmpdir(), 'game-ci-receipt-'));
+    const receipt = join(projectPath, 'Library', '.game-ci-generation.json');
+    mkdirSync(join(projectPath, 'Library'));
+    writeFileSync(receipt, '{}');
+    let receiptDuringRun = true;
+    Docker.run = mock(async () => {
+      receiptDuringRun = existsSync(receipt);
+    }) as any;
+
+    try {
+      const { UnityBuildCommand } = await import('./unity-build-command.ts');
+      await new UnityBuildCommand('build').execute({ ...baseOptions, projectPath, libraryCachePolicy: policy });
+      expect(receiptDuringRun).toBe(false);
+    } finally {
+      rmSync(projectPath, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('UnityBuildCommand native plugin compatibility warning', () => {
   it('warns when the scan finds Windows-only Editor plugins, on the Linux Docker path', async () => {

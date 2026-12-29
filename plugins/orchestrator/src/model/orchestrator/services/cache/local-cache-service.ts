@@ -10,6 +10,7 @@ import {
   sweepAbandonedLeftovers,
 } from './move-directory';
 import { getEngine } from '../../../engine';
+import { findLfsPointerBinaries } from './lfs-pointer-binaries';
 import { CacheRestoreResult, toCacheError } from './cache-backend';
 
 export type LocalCacheMode = 'tar' | 'move-directory' | 'copy-directory';
@@ -862,16 +863,7 @@ export class LocalCacheService {
     }
 
     // ── Layers 3+4: Size heuristic + full scan ─────────────────────
-    const poisoned: string[] = [];
-    const scanTargets = [
-      path.join(projectPath, 'Library', 'ScriptAssemblies'),
-      path.join(projectPath, 'Library', 'PackageCache'),
-    ];
-
-    for (const target of scanTargets) {
-      if (!fs.existsSync(target)) continue;
-      LocalCacheService.scanForLfsPointers(target, LFS_HEADER, poisoned);
-    }
+    const poisoned = findLfsPointerBinaries(path.join(projectPath, 'Library'));
 
     if (poisoned.length > 0) {
       OrchestratorLogger.logWarning(
@@ -907,44 +899,6 @@ export class LocalCacheService {
       }
     } catch {
       // Non-critical — next run will just use full scan
-    }
-  }
-
-  private static scanForLfsPointers(
-    directory: string,
-    lfsHeader: string,
-    results: string[],
-    maxBytes = 200,
-  ): void {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(directory, { withFileTypes: true });
-    } catch {
-      return;
-    }
-
-    for (const entry of entries) {
-      const fullPath = path.join(directory, entry.name);
-      if (entry.isDirectory()) {
-        LocalCacheService.scanForLfsPointers(fullPath, lfsHeader, results, maxBytes);
-        continue;
-      }
-
-      if (!entry.isFile()) continue;
-      const ext = entry.name.toLowerCase();
-      if (!ext.endsWith('.dll') && !ext.endsWith('.so') && !ext.endsWith('.dylib')) continue;
-
-      try {
-        const stat = fs.statSync(fullPath);
-        if (stat.size > maxBytes || stat.size === 0) continue;
-
-        const content = fs.readFileSync(fullPath, 'utf8');
-        if (content.startsWith(lfsHeader)) {
-          results.push(fullPath);
-        }
-      } catch {
-        // Skip unreadable files
-      }
     }
   }
 

@@ -19,6 +19,13 @@ import {
   UnityRunDiagnostics,
 } from '../services/reliability/unity-build-diagnostics-service';
 
+/** What ties failure diagnostics to the current generation run. */
+interface GenerationRun {
+  receiptId: string;
+  /** ArtifactDB's modification time before Unity started, 0 without a database. */
+  artifactDbMtimeBeforeMs: number;
+}
+
 export class BuildAutomationWorkflow implements WorkflowInterface {
   async run(orchestratorStepState: OrchestratorStepParameters) {
     return await BuildAutomationWorkflow.standardBuildAutomation(
@@ -62,9 +69,15 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
     const library = useGenerations
       ? LibraryGenerations.begin(bp.libraryCachePolicy, bp)
       : undefined;
+    if (!useGenerations && BuildAutomationWorkflow.isBareLocalProvider) {
+      LibraryGenerations.discardReceipt(bp.projectPath);
+    }
     // A successful log-stream/post-build process does not imply Unity succeeded.
     // Bind the runsteps exit status to this invocation, never to a retained log.
     const receiptId = library ? randomUUID() : '';
+    const generationRun = library
+      ? { receiptId, artifactDbMtimeBeforeMs: BuildAutomationWorkflow.artifactDbMtimeMs() }
+      : undefined;
     const receipt = path.join(process.cwd(), 'temp', 'job-log.txt.' + receiptId);
 
     try {
@@ -95,7 +108,7 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
       // re-throwing -- this never swallows or replaces the original
       // failure, it only banks a cache alongside it.
       if (library && bp.localCacheSaveOnFailure) {
-        const diagnostics = BuildAutomationWorkflow.analyzeRunForCacheFloor(receiptId);
+        const diagnostics = BuildAutomationWorkflow.analyzeRunForCacheFloor(generationRun);
         if (
           diagnostics?.importCompleted &&
           !diagnostics.crashEvidenceFound &&
@@ -104,7 +117,10 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
           library.publish('floor');
         }
       }
-      await BuildAutomationWorkflow.saveLocalCacheOnFailureIfEnabled(localCacheState, receiptId);
+      await BuildAutomationWorkflow.saveLocalCacheOnFailureIfEnabled(
+        localCacheState,
+        generationRun,
+      );
 
       throw error;
     } finally {
@@ -377,24 +393,24 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
    * Returns undefined (never throws) if the log can't be read/parsed --
    * callers must treat that as "cannot classify this failure" and therefore
    * not bank anything.
+   *
+   * For a generation run, only this run's log and a database written since
+   * Unity started count as import evidence. A restored database does not.
    */
-  private static analyzeRunForCacheFloor(receiptId?: string): UnityRunDiagnostics | undefined {
+  private static analyzeRunForCacheFloor(run?: GenerationRun): UnityRunDiagnostics | undefined {
     try {
-      const bp = Orchestrator.buildParameters;
-      const projectPath = path.isAbsolute(bp.projectPath || '')
-        ? bp.projectPath
-        : path.join(process.cwd(), bp.projectPath || '.');
+      const projectPath = BuildAutomationWorkflow.projectFullPath;
       const logFilePath = path.join(process.cwd(), 'temp', 'job-log.txt');
       let logText = BuildAutomationWorkflow.readEditorLogForCacheFloor(logFilePath);
-      if (receiptId) {
-        const marker = 'GAME_CI_START:' + receiptId;
+      if (run) {
+        const marker = 'GAME_CI_START:' + run.receiptId;
         const start = logText.lastIndexOf(marker);
         if (start < 0 || logText.lastIndexOf('GAME_CI_START:') !== start) return;
         logText = logText.slice(start + marker.length);
       }
 
       // Preserve the legacy first-match classifier unless this run opted into generations.
-      const exitCodeMatch = receiptId
+      const exitCodeMatch = run
         ? [...logText.matchAll(/RUNSTEPS_EXIT_CODE:(-?\d+)/g)].pop()
         : logText.match(/RUNSTEPS_EXIT_CODE:(-?\d+)/);
       // A failure with no recovered exit code still needs a nonzero
@@ -407,6 +423,7 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
         exitCode,
         logText,
         projectPath,
+        artifactDbMtimeBeforeMs: run?.artifactDbMtimeBeforeMs,
       });
     } catch (error: any) {
       OrchestratorLogger.logWarning(
@@ -415,6 +432,16 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
 
       return undefined;
     }
+  }
+
+  private static get projectFullPath(): string {
+    return path.resolve(Orchestrator.buildParameters.projectPath || '.');
+  }
+
+  private static artifactDbMtimeMs(): number {
+    const artifactDb = path.join(BuildAutomationWorkflow.projectFullPath, 'Library', 'ArtifactDB');
+
+    return fs.statSync(artifactDb, { throwIfNoEntry: false })?.mtimeMs ?? 0;
   }
 
   private static readEditorLogForCacheFloor(logFilePath: string): string {
@@ -443,7 +470,7 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
    */
   private static async saveLocalCacheOnFailureIfEnabled(
     cacheState: { cacheRoot: string; cacheKey: string } | undefined,
-    receiptId?: string,
+    generationRun?: GenerationRun,
   ): Promise<void> {
     const bp = Orchestrator.buildParameters;
     if (
@@ -456,7 +483,7 @@ export class BuildAutomationWorkflow implements WorkflowInterface {
     }
 
     try {
-      const diagnostics = BuildAutomationWorkflow.analyzeRunForCacheFloor(receiptId);
+      const diagnostics = BuildAutomationWorkflow.analyzeRunForCacheFloor(generationRun);
       if (!diagnostics) {
         return;
       }

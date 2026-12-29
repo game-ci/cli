@@ -19,7 +19,10 @@ generations. CLI flags or `GAME_CI_LIBRARY_CACHE_POLICY`, the action's
 A generation policy replaces only the orchestrator's local Library transfer.
 It does not cancel cache steps outside the orchestrator. Use separate roots
 when combining strategies across jobs. Only stores marked by generation
-publication are exempt from legacy cleanup.
+publication are exempt from legacy cleanup. CLI and action versions without
+generation support do not know that exemption. While any of them still run
+with `cacheRetentionDays`, never point `root` at their local cache root, or
+their cleanup can delete the whole store.
 
 ## Start with one flag
 
@@ -31,7 +34,7 @@ game-ci orchestrate ./game --provider-strategy local --target-platform Standalon
 
 Choose `retained` when you want to keep the working Library. Choose `rotate` for the last job that needs it on a dedicated worker. Both presets use `~/.game-ci/unity-libraries`, retain two successful generations per scope and platform family and reserve 5 GiB during copies. The scope includes the hostname, canonical checkout path, profiles and GitHub repository, event and ref when available. LFS scans, timestamp repair and additional donor roots stay off.
 
-Set `GAME_CI_LIBRARY_CACHE_POLICY=retained` for repeated supported CLI steps. Override it on one invocation with `--library-cache-policy off`. This disables the generation layer only. It does not clear existing files or disable independent legacy caching. Keep local cache options unset for fresh hosted machines and use provider-backed storage if needed.
+Set `GAME_CI_LIBRARY_CACHE_POLICY=retained` for repeated supported CLI steps. Override it on one invocation with `--library-cache-policy off`. This disables the generation layer only. It keeps the Library and any independent legacy caching. It only discards the workspace receipt, because an ordinary build can change the Library. The next generation job then restores a sealed copy. Keep local cache options unset for fresh hosted machines and use provider-backed storage if needed.
 
 ## Custom policy
 
@@ -68,11 +71,11 @@ Use a unique trusted root for each security domain. Only consume cache entries p
 
 The store groups snapshots by exact Editor version, host platform, host architecture and build target. Each scope prefers matching package manifests and lockfiles, then the same branch, successful imports and newer starts. A different branch or package set remains a usable donor. Unity decides what needs reimporting. An exactly matching clean workspace can be reused without restoring any files. A workspace with pre-existing unmanaged content is left in place on a miss.
 
-Each generation retains the entire Library including Bee and shader caches. Restore probes the recorded sizes of SourceAssetDB and ArtifactDB and requires an Artifacts or DataStore directory. These inexpensive checks catch missing and truncated metadata, not arbitrary corruption. A failed restore proceeds to the next compatible generation. The working receipt is consumed before launch, so cancellation or a hard shutdown cannot falsely mark a dirty working Library clean. Restores stage content before replacing managed files. Failed snapshots leave older generations available. Partial staging folders are ignored. If the host was killed, remove abandoned staging folders only when no jobs are using that cache.
+Each generation retains the entire Library including Bee and shader caches. Restore probes the recorded sizes of SourceAssetDB and ArtifactDB and requires an Artifacts or DataStore directory. These inexpensive checks catch missing and truncated metadata, not arbitrary corruption. A failed restore proceeds to the next compatible generation. The working receipt is consumed before launch, so cancellation or a hard shutdown cannot falsely mark a dirty working Library clean. Restores stage content before replacing managed files. Failed snapshots leave older generations available. Publication is skipped with a warning when `ScriptAssemblies` or `PackageCache` still holds a DLL, SO or DYLIB that is an unhydrated Git LFS pointer, whatever the `lfs` setting. Partial staging folders are ignored. If the host was killed, remove abandoned staging folders only when no jobs are using that cache.
 
 Use `rotate` only when the job is finished with its Library after publication. A successful same-volume publish moves the whole Library into the store. The next exact restore can move the newest entry back when another complete generation remains. With only one generation, on fallback or across volumes it copies instead. Prefer `snapshot` if downstream jobs need the Library in place. For jobs requiring a second editor phase, finish that phase before publishing a rotating cache.
 
-When enabled, generation management supersedes the legacy local Library transfer. Existing local LFS and UPM controls are independent. Existing tar, move, copy, remote hooks and storage backends keep their own behavior. Avoid configuring multiple writers for the same Library. `orchestrate --localCacheSaveOnFailure` may publish a separate floor if diagnostics confirm a completed import without crash or corruption evidence. Keep enough storage for the retained generations, a live checkout and one incoming staged copy. Review `[LibraryCache]` messages for source, generation, quality and elapsed milliseconds.
+When enabled, generation management supersedes the legacy local Library transfer. Existing local LFS and UPM controls are independent. Existing tar, move, copy, remote hooks and storage backends keep their own behavior. Avoid configuring multiple writers for the same Library. `orchestrate --localCacheSaveOnFailure` may publish a separate floor if diagnostics confirm a completed import without crash or corruption evidence. The evidence must come from the failed run itself: its own log, or an ArtifactDB written after Unity started. A restored database does not count. Keep enough storage for the retained generations, a live checkout and one incoming staged copy. Review `[LibraryCache]` messages for source, generation, quality and elapsed milliseconds.
 
 ### Hydration before the Editor
 

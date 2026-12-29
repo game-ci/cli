@@ -106,8 +106,10 @@ describe('BuildAutomationWorkflow local cache wiring (isBareLocalProvider only)'
       });
       stubProviderAndHooks();
       const begin = vi.spyOn(LibraryGenerations, 'begin');
+      const discard = vi.spyOn(LibraryGenerations, 'discardReceipt');
       await new BuildAutomationWorkflow().run(makeStepState());
       expect(begin).not.toHaveBeenCalled();
+      expect(discard).toHaveBeenCalledExactlyOnceWith('test-project');
       expect(LocalCacheService.restoreEngineCache).toHaveBeenCalledOnce();
       expect(LocalCacheService.saveEngineCache).toHaveBeenCalledOnce();
     },

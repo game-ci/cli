@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { syncDllTimestamps, type DllStamp } from './dll-timestamps';
 import { ensureHydrated, type LibraryLfsPolicy } from './library-lfs';
+import { findLfsPointerBinaries } from './lfs-pointer-binaries';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -46,6 +47,7 @@ interface Manifest {
 type Candidate = { directory: string; manifest: Manifest; rank: number };
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const marker = '.game-ci-generation.json';
+const managed = '.game-ci-managed';
 const prefix = '[LibraryCache] ';
 const report = (message: string) => console.info(prefix + message);
 const warn = (error: unknown) => console.warn(prefix + String(error));
@@ -232,6 +234,19 @@ export class LibraryGenerations {
     return !!text && text !== 'off';
   }
 
+  /**
+   * Call before a build without generations. It can change the Library, so a
+   * receipt left by an earlier generation job no longer proves a clean workspace.
+   */
+  static discardReceipt(projectPath: string | undefined): void {
+    const receipt = path.join(path.resolve(projectPath || '.'), 'Library', marker);
+    try {
+      fs.rmSync(receipt, { force: true });
+    } catch (error) {
+      warn('Cannot discard the receipt ' + receipt + ': ' + error);
+    }
+  }
+
   static begin(text: string | undefined, context: Context): LibraryGenerations | undefined {
     if (!LibraryGenerations.enabled(text)) return undefined;
     const session = new LibraryGenerations(policyFrom(text, context), context);
@@ -313,7 +328,7 @@ export class LibraryGenerations {
   private restore(): string {
     const { root, scope, seeds = [], fallbackScopes = [] } = this.policy;
     const receipt = path.join(this.library, marker);
-    const owner = path.join(this.library, '.game-ci-managed');
+    const owner = path.join(this.library, managed);
     if (fs.existsSync(this.library)) {
       if (!directory(this.library)) throw new Error('Refusing to replace a linked Library');
       if (fs.existsSync(receipt)) {
@@ -388,7 +403,7 @@ export class LibraryGenerations {
         const restored = readManifest(staging);
         if (restored.id !== candidate.manifest.id) throw new Error('Changed cache generation');
         fs.unlinkSync(path.join(staging, marker));
-        fs.writeFileSync(path.join(staging, '.game-ci-managed'), '1');
+        fs.writeFileSync(path.join(staging, managed), '1');
         const replace = fs.existsSync(this.library);
         if (replace) fs.renameSync(this.library, backup);
         try {
@@ -437,6 +452,14 @@ export class LibraryGenerations {
     const staging = path.join(slot, '.stage-' + id);
     const start = Date.now();
     try {
+      const pointers = findLfsPointerBinaries(this.library);
+      if (pointers.length)
+        throw new Error(
+          'Not publishing a Library with ' +
+            pointers.length +
+            ' unhydrated Git LFS binaries, first: ' +
+            pointers[0],
+        );
       const manifest: Manifest = {
         id,
         scope,
@@ -462,6 +485,7 @@ export class LibraryGenerations {
       fs.mkdirSync(slot, { recursive: true });
       if (!directory(slot)) throw new Error('Refusing a linked cache slot');
       const json = JSON.stringify(manifest);
+      const owner = path.join(this.library, managed);
       if (
         this.policy.transfer === 'rotate' &&
         quality === 'complete' &&
@@ -469,15 +493,23 @@ export class LibraryGenerations {
       ) {
         // Seal before rename. On interruption either the workspace or a complete
         // generation exists. Never unlink the source on a failed move.
-        fs.writeFileSync(path.join(this.library, '.game-ci-managed'), '1');
+        fs.writeFileSync(owner, '1');
         fs.writeFileSync(path.join(this.library, marker), json);
         fs.renameSync(this.library, path.join(slot, id));
       } else {
         copy(this.library, staging, this.policy.minFreeGiB);
         fs.writeFileSync(path.join(staging, marker), json);
         readManifest(staging);
-        fs.renameSync(staging, path.join(slot, id));
-        fs.writeFileSync(path.join(this.library, '.game-ci-managed'), '1');
+        // Adopt the workspace before the generation is visible. A run killed in
+        // between must not leave an unmanaged Library that blocks warm restores.
+        const adopting = !fs.existsSync(owner);
+        try {
+          fs.writeFileSync(owner, '1');
+          fs.renameSync(staging, path.join(slot, id));
+        } catch (error) {
+          if (adopting) fs.rmSync(owner, { force: true });
+          throw error;
+        }
         fs.writeFileSync(path.join(this.library, marker), json);
       }
       report('published=' + id + ' quality=' + quality + ' elapsedMs=' + (Date.now() - start));

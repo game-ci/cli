@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import os from 'node:os';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LibraryGenerations } from '../services/cache/library-generations';
 import BuildParameters from '../../build-parameters';
 import Orchestrator from '../orchestrator';
 import { ContainerHookService } from '../services/hooks/container-hook-service';
@@ -111,7 +113,11 @@ it('preserves the legacy first exit marker for caches without a policy', () => {
 
 it('requires this generation run marker before banking failed import evidence', () => {
   Orchestrator.buildParameters = makeBuildParameters();
-  const analyze = () => BuildAutomationWorkflow['analyzeRunForCacheFloor']('current');
+  const analyze = () =>
+    BuildAutomationWorkflow['analyzeRunForCacheFloor']({
+      receiptId: 'current',
+      artifactDbMtimeBeforeMs: 0,
+    });
   try {
     writeJobLog('GAME_CI_START:old\nRefresh completed\n');
     expect(analyze()).toBeUndefined();
@@ -122,6 +128,74 @@ it('requires this generation run marker before banking failed import evidence', 
   } finally {
     fs.rmSync(LOG_FILE, { force: true });
   }
+});
+
+describe('generation floors after a failed run', () => {
+  let project: string;
+  const artifactDb = () => path.join(project, 'Library', 'ArtifactDB');
+
+  async function failRun(duringRun: () => void) {
+    const publish = vi.fn();
+    vi.spyOn(LibraryGenerations, 'begin').mockReturnValue({
+      publish,
+    } as unknown as LibraryGenerations);
+    Orchestrator.buildParameters = makeBuildParameters({
+      projectPath: path.relative(process.cwd(), project),
+      libraryCachePolicy: 'policy',
+      localCacheSaveOnFailure: true,
+    });
+    stubProviderToFail('licence refused');
+    vi.spyOn(Orchestrator.Provider, 'runTaskInWorkflow').mockImplementation(
+      async (_guid, _image, commands) => {
+        const receipt = /GAME_CI_RECEIPT=(\S+)/.exec(commands)![1];
+        writeJobLog(`GAME_CI_START:${receipt}\nNo valid license\nRUNSTEPS_EXIT_CODE:1\n`);
+        duringRun();
+        throw new Error('licence refused');
+      },
+    );
+    await expect(new BuildAutomationWorkflow().run(makeStepState())).rejects.toThrow(
+      'licence refused',
+    );
+    return publish;
+  }
+
+  function restoredDatabase() {
+    fs.mkdirSync(path.dirname(artifactDb()), { recursive: true });
+    fs.writeFileSync(artifactDb(), 'restored');
+    fs.utimesSync(artifactDb(), 1600000000, 1600000000);
+  }
+
+  beforeEach(() => {
+    project = fs.mkdtempSync(path.join(os.tmpdir(), 'gameci-floor-test-'));
+  });
+
+  afterEach(() => {
+    Orchestrator.buildParameters = undefined as any;
+    Orchestrator.Provider = undefined as any;
+    vi.restoreAllMocks();
+    fs.rmSync(LOG_FILE, { force: true });
+    fs.rmSync(project, { recursive: true, force: true });
+  });
+
+  it('does not take a restored database for an import by this run', async () => {
+    restoredDatabase();
+    const publish = await failRun(() => {});
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it('banks a floor once this run has written to the restored database', async () => {
+    restoredDatabase();
+    const publish = await failRun(() => fs.writeFileSync(artifactDb(), 'imported'));
+    expect(publish).toHaveBeenCalledExactlyOnceWith('floor');
+  });
+
+  it('banks a floor for a first import that started without a database', async () => {
+    const publish = await failRun(() => {
+      fs.mkdirSync(path.dirname(artifactDb()), { recursive: true });
+      fs.writeFileSync(artifactDb(), 'imported');
+    });
+    expect(publish).toHaveBeenCalledExactlyOnceWith('floor');
+  });
 });
 
 describe('BuildAutomationWorkflow cache-floor-on-failure wiring (isBareLocalProvider only)', () => {
