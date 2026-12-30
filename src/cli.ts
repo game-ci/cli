@@ -32,6 +32,19 @@ const loggingOptions = {
   maxVerbose: { alias: "vvv", description: "Enable debug logging", type: "boolean", demandOption: false, default: false },
 } as const;
 
+const pluginOptions = {
+  plugin: {
+    description: "Load an external plugin from npm, a local path, github:<repo>, or executable:<path>",
+    type: "string",
+    array: true,
+  },
+  plugins: {
+    description: "Alias for --plugin to support config-driven plugin arrays",
+    type: "string",
+    array: true,
+  },
+} as const;
+
 const parserConfiguration = {
   "dot-notation": false,
   "duplicate-arguments-array": false,
@@ -297,6 +310,7 @@ export class Cli {
     return yargs(args)
       .parserConfiguration(parserConfiguration)
       .options(loggingOptions)
+      .options(pluginOptions)
       .boolean("help")
       .help(false)
       .version(false);
@@ -405,16 +419,7 @@ export class Cli {
   protected configureGlobalOptions() {
     const defaultAbsolutePath = `${this.cliStoragePath}/${this.configFileName}`;
     this.yargs
-      .option("plugin", {
-        description: "Load an external plugin from npm, a local path, github:<repo>, or executable:<path>",
-        type: "string",
-        array: true,
-      })
-      .option("plugins", {
-        description: "Alias for --plugin to support config-driven plugin arrays",
-        type: "string",
-        array: true,
-      })
+      .options(pluginOptions)
       .option("profile", {
         description: "Select a named build profile from the profiles: map in the config file",
         type: "string",
