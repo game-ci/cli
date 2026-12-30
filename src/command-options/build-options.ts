@@ -25,7 +25,6 @@ function defaultDockerMemoryLimit(): string {
 export class BuildOptions implements IOptions {
   public static configure(yargs: YargsInstance): void {
     yargs
-      .demandOption('targetPlatform', 'Target platform is mandatory for builds')
       .option('buildName', {
         description: 'Name of the build (defaults to targetPlatform name)',
         type: 'string',
@@ -40,7 +39,9 @@ export class BuildOptions implements IOptions {
         default: 'build',
       })
       .default('buildPath', '')
+      .hide('buildPath')
       .default('buildFile', '')
+      .hide('buildFile')
       .middleware((argv: YargsArguments) => {
         const { buildName, buildsPath, targetPlatform, androidAppBundle, androidExportType, linux64RemoveExecutableExtension } = argv;
         const resolvedBuildName = buildName || targetPlatform;

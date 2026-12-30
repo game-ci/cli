@@ -27,8 +27,8 @@ function defaultDockerMemoryLimit(): string {
  * as an alternative to the `unityCliArgs` passthrough to Unity's own
  * experimental `unity test` CLI (see UnityTestOptions). Duplicates a handful
  * of docker/runtime flags from BuildOptions rather than sharing that module
- * directly - BuildOptions.configure() demands `targetPlatform`, which tests
- * don't need.
+ * directly - BuildOptions.configure() derives a build path and file name from
+ * `targetPlatform`, which tests don't need.
  */
 export class DockerTestOptions implements IOptions {
   public static configure(yargs: YargsInstance): void {

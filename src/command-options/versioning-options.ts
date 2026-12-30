@@ -5,6 +5,8 @@ import { buildVersioning } from '../middleware/build-versioning/index.ts';
 import { IOptions } from './options-interface.ts';
 
 export class VersioningOptions implements IOptions {
+  public static readonly title = 'Versioning options:';
+
   public static async configure(yargs: YargsInstance): Promise<void> {
     yargs
       .option('versioningStrategy', {
@@ -14,6 +16,8 @@ export class VersioningOptions implements IOptions {
         default: VersioningStrategy.Semantic,
       })
       .option('version', {
+        // yargs has a --version of its own, so this one never counts as added.
+        group: VersioningOptions.title,
         description: String.dedent`
           Custom version to use for the build.
           Only used when versioningStrategy is set to Custom`,
@@ -33,6 +37,7 @@ export class VersioningOptions implements IOptions {
         default: false,
       })
       .default('buildVersion', 'placeholder')
+      .hide('buildVersion')
       .middleware([buildVersioning]);
   }
 }

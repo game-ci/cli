@@ -27,12 +27,14 @@ export class UnityOptions implements IOptions {
         // unity-activate's thin wrapper need to pass them via the child
         // process's environment rather than argv, which can leak through
         // process listings and exec-style command logging.
+        // --help prints defaults, hence the name of the variable instead.
         unityEmail: {
           alias: 'u',
           description: 'Email address for your Unity account',
           type: 'string',
           demandOption: false,
           default: process.env.UNITY_EMAIL || '',
+          defaultDescription: '$UNITY_EMAIL',
         },
         unityPassword: {
           alias: 'p',
@@ -40,6 +42,7 @@ export class UnityOptions implements IOptions {
           type: 'string',
           demandOption: false,
           default: process.env.UNITY_PASSWORD || '',
+          defaultDescription: '$UNITY_PASSWORD',
         },
         unitySerial: {
           alias: 's',
@@ -47,6 +50,7 @@ export class UnityOptions implements IOptions {
           type: 'string',
           demandOption: false,
           default: process.env.UNITY_SERIAL || '',
+          defaultDescription: '$UNITY_SERIAL',
         },
         unityLicense: {
           alias: 'l',
@@ -54,6 +58,7 @@ export class UnityOptions implements IOptions {
           type: 'string',
           demandOption: false,
           default: process.env.UNITY_LICENSE || '',
+          defaultDescription: '$UNITY_LICENSE',
         },
         // Consumed by dist/platforms/*/steps/activate.{sh,ps1}, which have
         // always branched on UNITY_LICENSE_FILE - but the option was never
@@ -67,6 +72,7 @@ export class UnityOptions implements IOptions {
           type: 'string',
           demandOption: false,
           default: process.env.UNITY_LICENSE_FILE || '',
+          defaultDescription: '$UNITY_LICENSE_FILE',
         },
         unityLicensingServer: {
           alias: 'ls',
@@ -74,6 +80,7 @@ export class UnityOptions implements IOptions {
           type: 'string',
           demandOption: false,
           default: process.env.UNITY_LICENSING_SERVER || '',
+          defaultDescription: '$UNITY_LICENSING_SERVER',
         },
         unityLicensingToolset: {
           alias: 'lt',
@@ -137,7 +144,7 @@ export class UnityOptions implements IOptions {
         type: 'string',
       })
       .option('usymUploadAuthToken', {
-        description: '<missing description>',
+        description: 'Token that uploads debug symbols to Unity Cloud Diagnostics.',
         type: 'string',
         demandOption: false,
         default: '',

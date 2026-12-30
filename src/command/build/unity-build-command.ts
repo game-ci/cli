@@ -9,6 +9,7 @@ import { UnityOptions } from '../../command-options/unity-options.ts';
 import type { YargsInstance, Options } from '../../dependencies.ts';
 import { VersioningOptions } from '../../command-options/versioning-options.ts';
 import { BuildOptions } from '../../command-options/build-options.ts';
+import { configureOptionGroup } from '../../command-options/option-group.ts';
 import { AndroidOptions } from '../../command-options/android-options.ts';
 import { UnityLogsOptions } from '../../command-options/unity-logs-options.ts';
 import { PlatformValidation } from '../../logic/unity/platform-validation/platform-validation.ts';
@@ -140,10 +141,10 @@ export class UnityBuildCommand extends CommandBase implements CommandInterface {
 
   public async configureOptions(yargs: YargsInstance): Promise<void> {
     await ProjectOptions.configure(yargs);
-    await UnityOptions.configure(yargs);
-    await VersioningOptions.configure(yargs);
-    await BuildOptions.configure(yargs);
-    await AndroidOptions.configure(yargs);
-    await UnityLogsOptions.configure(yargs);
+    await configureOptionGroup('Unity options:', yargs, UnityOptions.configure);
+    await configureOptionGroup(VersioningOptions.title, yargs, VersioningOptions.configure);
+    await configureOptionGroup('Build options:', yargs, BuildOptions.configure);
+    await configureOptionGroup('Android options:', yargs, AndroidOptions.configure);
+    await configureOptionGroup('Unity log options:', yargs, UnityLogsOptions.configure);
   }
 }

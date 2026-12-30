@@ -42,7 +42,11 @@ class RobloxCommand extends CommandBase {
   async configureOptions(yargs: YargsInstance) {
     if (this.operation !== 'deploy') await ProjectOptions.configure(yargs);
     if (this.operation === 'build') {
-      yargs.option('output-path', { type: 'string', default: 'build/place.rbxl' });
+      yargs.option('output-path', {
+        describe: 'Path of the place file to build',
+        type: 'string',
+        default: 'build/place.rbxl',
+      });
     }
     if (this.operation === 'test' || this.operation === 'deploy') {
       yargs.option('universe-id', { type: 'string', demandOption: true });

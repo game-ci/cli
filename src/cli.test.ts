@@ -672,7 +672,7 @@ describe("Cli help", () => {
 
     const { code, stdout } = await run("build", "--help", "--config", "ci.yml");
 
-    expect(stdout).toContain("Could not look for a project: Could not parse config file ci.yml\n");
+    expect(stdout).toMatch(/Could not look for a project: Could not parse config file .*ci\.yml\n/);
     expect(stdout).toContain("--containerOs");
     expect(code).toBe(0);
   }, 60_000);
@@ -696,7 +696,7 @@ describe("Cli help", () => {
 
     const { stdout, stderr } = await runWith(env, "build", "--help");
 
-    for (const name of names) expect(stdout).toContain(`[default: ${name}]`);
+    for (const name of names) expect(stdout).toContain(`[default: $${name}]`);
     expect(stdout + stderr).not.toContain("held-by-");
   }, 60_000);
 

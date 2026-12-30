@@ -11,10 +11,12 @@ import { ProjectOptions } from "./command-options/project-options.ts";
  * @param register a function that registers the command. must be called from within the builder of each command.
  */
 export class CliCommands {
-  private readonly yargs: YargsInstance;
-  private readonly register: (yargs: YargsInstance) => void;
+  public static readonly build = { usage: "build [projectPath]", description: "Builds a given project" } as const;
 
-  constructor(yargs: YargsInstance, register: (yargs: YargsInstance) => void) {
+  private readonly yargs: YargsInstance;
+  private readonly register: (yargs: YargsInstance) => Promise<void> | void;
+
+  constructor(yargs: YargsInstance, register: (yargs: YargsInstance) => Promise<void> | void) {
     this.yargs = yargs;
     this.register = register;
   }
@@ -62,9 +64,10 @@ export class CliCommands {
   }
 
   private async buildCommand() {
-    await this.yargs.command("build [projectPath]", "Builds a given project", async (yargs: YargsInstance) => {
+    const { usage, description } = CliCommands.build;
+    await this.yargs.command(usage, description, async (yargs: YargsInstance) => {
       ProjectOptions.preConfigure(yargs);
-      this.register(yargs);
+      await this.register(yargs);
     });
   }
 
