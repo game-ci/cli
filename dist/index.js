@@ -266608,22 +266608,34 @@ var configureOptionGroup = async (title, yargs, configure) => {
 
 // src/build-help.ts
 var createBuildCommand = (engine) => PluginRegistry.createCommand(engine, "build", []);
+var canBuild = (engine) => {
+  try {
+    return createBuildCommand(engine) !== null;
+  } catch {
+    return false;
+  }
+};
 var capitalise = (name) => name.charAt(0).toUpperCase() + name.slice(1);
 var nameFolder = (path) => path === "." ? "this folder" : path;
 var listEngines = (reason) => [
   `${reason} To see the options of an engine, add one of:`,
-  ...PluginRegistry.getRegisteredEngines().filter(createBuildCommand).map((engine) => `  --engine ${engine}`)
+  ...PluginRegistry.getRegisteredEngines().filter(canBuild).map((engine) => `  --engine ${engine}`)
 ].join(`
 `);
 var describeFound = ({ path, engine, engineVersion }) => `Found in ${nameFolder(path)}: --engine ${engine}${engineVersion ? ` --engineVersion ${engineVersion}` : ""}`;
 var BuildHelp = {
   addEngineOptions: async (yargs, project) => {
-    const command = createBuildCommand(project.engine);
-    if (!command) {
-      return listEngines(project.isEngineGiven ? `No engine "${project.engine}".` : `No project found in ${nameFolder(project.path)}.`);
+    const { path, engine, isEngineGiven } = project;
+    try {
+      const command = createBuildCommand(engine);
+      if (!command) {
+        return listEngines(isEngineGiven ? `No engine "${engine}".` : `No project found in ${nameFolder(path)}.`);
+      }
+      await configureOptionGroup(`${capitalise(engine)} options:`, yargs, (yargs) => command.configureOptions(yargs));
+    } catch (error) {
+      return `Could not list the options of ${engine}: ${error.message}`;
     }
-    await configureOptionGroup(`${capitalise(project.engine)} options:`, yargs, (yargs) => command.configureOptions(yargs));
-    return project.isEngineGiven ? "" : describeFound(project);
+    return isEngineGiven ? "" : describeFound(project);
   }
 };
 
@@ -270811,6 +270823,13 @@ var loggingOptions = {
   },
   maxVerbose: { alias: "vvv", description: "Enable debug logging", type: "boolean", demandOption: false, default: false }
 };
+var parserConfiguration = {
+  "dot-notation": false,
+  "duplicate-arguments-array": false,
+  "negation-prefix": false,
+  "strip-aliased": true,
+  "strip-dashed": true
+};
 
 class Cli2 {
   yargs;
@@ -270959,11 +270978,11 @@ class Cli2 {
     };
   }
   readArguments(args) {
-    return yargs_default(args).options(loggingOptions).boolean("help").help(false).version(false);
+    return yargs_default(args).parserConfiguration(parserConfiguration).options(loggingOptions).boolean("help").help(false).version(false);
   }
   async describeCommands(command) {
     this.configureGlobalOptions();
-    this.yargs.scriptName("game-ci").wrap(null).epilogue("for more information, find our manual at https://game.ci/docs/cli");
+    this.yargs.parserConfiguration(parserConfiguration).scriptName("game-ci").wrap(null).epilogue("for more information, find our manual at https://game.ci/docs/cli");
     await new CliCommands(this.yargs, async (yargs) => {
       if (command === "build")
         await this.describeBuild(yargs);
@@ -270998,13 +271017,7 @@ ${note}`}`);
   }
   configureGlobalSettings() {
     const defaultCanonicalPath = `${this.cliStorageCanonicalPath}/${this.configFileName}`;
-    this.yargs.parserConfiguration({
-      "dot-notation": false,
-      "duplicate-arguments-array": false,
-      "negation-prefix": false,
-      "strip-aliased": true,
-      "strip-dashed": true
-    }).fail(Cli2.handleFailure).help(false).version(false).showHelpOnFail(false).middleware([]).exitProcess(true).strict(true).env("GAME_CI");
+    this.yargs.parserConfiguration(parserConfiguration).fail(Cli2.handleFailure).help(false).version(false).showHelpOnFail(false).middleware([]).exitProcess(true).strict(true).env("GAME_CI");
   }
   configureGlobalOptions() {
     const defaultAbsolutePath = `${this.cliStoragePath}/${this.configFileName}`;
