@@ -704,6 +704,18 @@ describe("Cli help", () => {
     return file;
   };
 
+  it("loads every plugin that one --plugin names", async () => {
+    const other = path.join(workDir, "other.mjs");
+    await fs.writeFile(other, 'export default { name: "other" };');
+    const pico = await writeEnginePlugin(
+      '({ configureOptions: async (yargs) => yargs.option("cartridge", { describe: "Cartridge" }) })',
+    );
+
+    const { stdout } = await run("build", "--plugin", other, pico, "--engine", "pico", "--help");
+
+    expect(stdout).toContain("\nPico options:\n      --cartridge ");
+  }, 60_000);
+
   it("lists the other engines when a plugin's engine cannot build", async () => {
     const plugin = await writeEnginePlugin('{ throw new Error("Pico is a draft"); }');
 
