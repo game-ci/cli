@@ -32,6 +32,14 @@ const loggingOptions = {
   maxVerbose: { alias: "vvv", description: "Enable debug logging", type: "boolean", demandOption: false, default: false },
 } as const;
 
+const parserConfiguration = {
+  "dot-notation": false,
+  "duplicate-arguments-array": false,
+  "negation-prefix": false,
+  "strip-aliased": true,
+  "strip-dashed": true,
+} as const;
+
 export class Cli {
   private readonly yargs: ReturnType<typeof yargs>;
   private readonly cliStoragePath: string;
@@ -286,7 +294,12 @@ export class Cli {
 
   /** A reader apart from `this.yargs`, which can only be asked once the commands are known. */
   private readArguments(args: string[]) {
-    return yargs(args).options(loggingOptions).boolean("help").help(false).version(false);
+    return yargs(args)
+      .parserConfiguration(parserConfiguration)
+      .options(loggingOptions)
+      .boolean("help")
+      .help(false)
+      .version(false);
   }
 
   /**
@@ -296,6 +309,7 @@ export class Cli {
   private async describeCommands(command: string) {
     this.configureGlobalOptions();
     this.yargs
+      .parserConfiguration(parserConfiguration)
       .scriptName("game-ci")
       // yargs' ESM build wraps in the middle of a word.
       .wrap(null)
@@ -348,13 +362,7 @@ export class Cli {
     const defaultCanonicalPath = `${this.cliStorageCanonicalPath}/${this.configFileName}`;
 
     this.yargs
-      .parserConfiguration({
-        "dot-notation": false,
-        "duplicate-arguments-array": false,
-        "negation-prefix": false,
-        "strip-aliased": true,
-        "strip-dashed": true,
-      })
+      .parserConfiguration(parserConfiguration)
       .fail(Cli.handleFailure)
       .help(false) // Fixes broken `_handle` in yargs 17.0.0
       .version(false) // Fixes broken `_handle` in yargs 17.0.0
