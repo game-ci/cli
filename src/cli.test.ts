@@ -677,6 +677,61 @@ describe("Cli help", () => {
     expect(code).toBe(0);
   }, 60_000);
 
+  it("takes the last value of an option given twice, as a build does", async () => {
+    await createUnityProject("game");
+    await fs.writeFile(path.join(workDir, "ci.yml"), "cliOptions:\n  engine: unreal\n");
+
+    const engine = await run("build", "--engine", "unity", "--engine", "godot", "--help");
+    const project = await run("build", "--projectPath", "other", "--projectPath", "game", "--help");
+    const config = await run("build", "--config", "other.yml", "--config", "ci.yml", "--help");
+
+    expect(engine.stdout).toContain("\nGodot options:\n");
+    expect(project.stdout).toContain("Found in game: --engine unity --engineVersion 6000.0.30f1\n");
+    expect(config.stdout).toContain("\nUnreal options:\n");
+  }, 60_000);
+
+  const writeEnginePlugin = async (command: string) => {
+    const file = path.join(workDir, "plugin.mjs");
+    await fs.writeFile(
+      file,
+      `export default {
+        name: "pico",
+        engineDetectors: [{ name: "pico", detect: () => null }],
+        commands: [{ engine: "pico", createCommand: () => ${command} }],
+      };`,
+    );
+
+    return file;
+  };
+
+  it("lists the other engines when a plugin's engine cannot build", async () => {
+    const plugin = await writeEnginePlugin('{ throw new Error("Pico is a draft"); }');
+
+    const { code, stdout } = await run("build", "--help", "--plugin", plugin);
+
+    expect(stdout).toContain("  --engine unity\n");
+    expect(stdout).not.toContain("--engine pico");
+    expect(stdout).toContain("--containerOs");
+    expect(code).toBe(0);
+  }, 60_000);
+
+  it.each([
+    ["cannot build", '{ throw new Error("Pico is a draft"); }'],
+    ["cannot list its options", '({ configureOptions: async () => { throw new Error("Pico is a draft"); } })'],
+  ])(
+    "still helps when the engine asked for %s",
+    async (_, command) => {
+      const plugin = await writeEnginePlugin(command);
+
+      const { code, stdout } = await run("build", "--help", "--engine", "pico", "--plugin", plugin);
+
+      expect(stdout).toContain("Could not list the options of pico: Pico is a draft\n");
+      expect(stdout).toContain("--containerOs");
+      expect(code).toBe(0);
+    },
+    60_000,
+  );
+
   it("names the variables that hold credentials, never what they hold", async () => {
     await createUnityProject(".");
     const names = [
