@@ -89,6 +89,7 @@ export class AndroidOptions implements IOptions {
         default: '',
       })
       .default('androidSdkManagerParameters', '') // Placeholder, consumed in middleware
+      .hide('androidSdkManagerParameters')
       .middleware([AndroidOptions.determineSdkManagerParameters]);
   }
 

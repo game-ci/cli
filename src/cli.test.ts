@@ -459,12 +459,22 @@ describe("Cli help", () => {
     await fs.rm(workDir, { recursive: true, force: true });
   });
 
+  const createUnityProject = async (folder: string) => {
+    await fs.mkdir(path.join(workDir, folder, "ProjectSettings"), { recursive: true });
+    await fs.writeFile(
+      path.join(workDir, folder, "ProjectSettings", "ProjectVersion.txt"),
+      "m_EditorVersion: 6000.0.30f1\n",
+    );
+  };
+
+  const run = (...args: string[]) => runWith({}, ...args);
+
   // yargs prints the help and exits, which would take the test runner along.
-  const run = (...args: string[]) =>
+  const runWith = (env: Record<string, string>, ...args: string[]) =>
     new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
       const child = spawn(process.execPath, ["run", path.join(process.cwd(), "src", "index.ts"), ...args], {
         cwd: workDir,
-        env: { ...process.env, HOME: workDir, USERPROFILE: workDir },
+        env: { ...process.env, HOME: workDir, USERPROFILE: workDir, ...env },
       });
       let stdout = "";
       let stderr = "";
@@ -537,11 +547,284 @@ describe("Cli help", () => {
     expect(code).toBe(0);
   }, 60_000);
 
-  it("writes nothing to the home folder", async () => {
-    await run("--help");
+  it.each(["--help", "build --help"])(
+    "writes nothing to the home folder for `%s`",
+    async (args) => {
+      await run(...args.split(" "));
 
-    expect(await fs.readdir(workDir)).not.toContain(".game-ci");
+      expect(await fs.readdir(workDir)).not.toContain(".game-ci");
+    },
+    60_000,
+  );
+
+  it("lists the options of the engine found, above the ones every engine takes", async () => {
+    await createUnityProject(".");
+
+    const { code, stdout, stderr } = await run("build", "--help");
+
+    expect(stdout).toStartWith(
+      "game-ci build [projectPath]\n\nBuilds a given project\n\n" +
+        "Found in this folder: --engine unity --engineVersion 6000.0.30f1\n",
+    );
+    const titles = stdout.split("\n").filter((line) => /^\S.*:$/.test(line));
+    expect(titles).toEqual([
+      "Positionals:",
+      "Unity options:",
+      "Versioning options:",
+      "Build options:",
+      "Android options:",
+      "Unity log options:",
+      "Options:",
+    ]);
+    for (const option of ["-t, --targetPlatform", "--buildMethod", "--androidExportType", "--collectUnityLogs"]) {
+      expect(stdout).toContain(option);
+    }
+    expect(stdout).toMatch(/--version +Custom version to use for the build/);
+    expect(stderr).toBe("");
+    expect(code).toBe(0);
   }, 60_000);
+
+  it("leaves out what a Unity build works out by itself", async () => {
+    await createUnityProject(".");
+
+    const { stdout } = await run("build", "--help");
+
+    for (const internal of ["--buildVersion", "--buildPath", "--buildFile", "--androidSdkManagerParameters"]) {
+      expect(stdout).not.toContain(internal);
+    }
+    expect(stdout).not.toContain("missing description");
+    expect(stdout).not.toContain("[required]");
+  }, 60_000);
+
+  it.each(["build game --help", "--help build game", "build game help", "build --projectPath=game --help"])(
+    "looks for the engine in the project that `%s` names",
+    async (args) => {
+      await createUnityProject("game");
+
+      const { stdout } = await run(...args.split(" "));
+
+      expect(stdout).toContain("Found in game: --engine unity --engineVersion 6000.0.30f1\n");
+      expect(stdout).toContain("--targetPlatform");
+    },
+    60_000,
+  );
+
+  it("lists the options of the engine asked for, whatever the folder holds", async () => {
+    await createUnityProject(".");
+
+    const { stdout } = await run("build", "--engine", "godot", "--help");
+
+    expect(stdout).toContain("\nGodot options:\n");
+    expect(stdout).toContain("--exportPreset");
+    expect(stdout).not.toContain("--targetPlatform");
+    expect(stdout).not.toContain("Found in");
+  }, 60_000);
+
+  it("takes the engine from the environment and the config file, as a build does", async () => {
+    await fs.writeFile(path.join(workDir, "ci.yml"), "cliOptions:\n  engine: unreal\n");
+
+    const fromEnvironment = await runWith({ GAME_CI_ENGINE: "godot" }, "build", "--help");
+    const fromConfig = await run("build", "--help", "--config", "ci.yml");
+
+    expect(fromEnvironment.stdout).toContain("\nGodot options:\n");
+    expect(fromConfig.stdout).toContain("\nUnreal options:\n");
+  }, 60_000);
+
+  it("lists the options of an engine that a plugin adds", async () => {
+    await fs.writeFile(
+      path.join(workDir, "plugin.mjs"),
+      `export default {
+        name: "pico",
+        engineDetectors: [{ name: "pico", detect: () => ({ engine: "pico", engineVersion: "8" }) }],
+        commands: [{
+          engine: "pico",
+          createCommand: () => ({ configureOptions: async (yargs) => yargs.option("cartridge", { describe: "Cartridge" }) }),
+        }],
+      };`,
+    );
+
+    const { stdout } = await run("build", "--help", "--plugin", path.join(workDir, "plugin.mjs"));
+
+    expect(stdout).toContain("Found in this folder: --engine pico --engineVersion 8\n\n");
+    expect(stdout).toContain("\nPico options:\n      --cartridge ");
+  }, 60_000);
+
+  it("says how to see an engine's options when there is no project", async () => {
+    const { code, stdout } = await run("build", "--help");
+
+    expect(stdout).toContain(
+      "No project found in this folder. To see the options of an engine, add one of:\n" +
+        "  --engine unity\n  --engine godot\n  --engine unreal\n  --engine roblox\n  --engine bevy\n",
+    );
+    expect(stdout).not.toContain("--targetPlatform");
+    expect(code).toBe(0);
+  }, 60_000);
+
+  it("names the engines there are when it does not know the one asked for", async () => {
+    const { code, stdout } = await run("build", "--help", "--engine", "untiy");
+
+    expect(stdout).toContain('No engine "untiy". To see the options of an engine, add one of:\n  --engine unity\n');
+    expect(code).toBe(0);
+  }, 60_000);
+
+  it("still helps when the config file cannot be read", async () => {
+    await fs.writeFile(path.join(workDir, "ci.yml"), "cliOptions: [\n");
+
+    const { code, stdout } = await run("build", "--help", "--config", "ci.yml");
+
+    expect(stdout).toMatch(/Could not look for a project: Could not parse config file .*ci\.yml\n/);
+    expect(stdout).toContain("--containerOs");
+    expect(code).toBe(0);
+  }, 60_000);
+
+  it("takes the last value of an option given twice, as a build does", async () => {
+    await createUnityProject("game");
+    await fs.writeFile(path.join(workDir, "ci.yml"), "cliOptions:\n  engine: unreal\n");
+
+    const engine = await run("build", "--engine", "unity", "--engine", "godot", "--help");
+    const project = await run("build", "--projectPath", "other", "--projectPath", "game", "--help");
+    const config = await run("build", "--config", "other.yml", "--config", "ci.yml", "--help");
+
+    expect(engine.stdout).toContain("\nGodot options:\n");
+    expect(project.stdout).toContain("Found in game: --engine unity --engineVersion 6000.0.30f1\n");
+    expect(config.stdout).toContain("\nUnreal options:\n");
+  }, 60_000);
+
+  const writeEnginePlugin = async (command: string) => {
+    const file = path.join(workDir, "plugin.mjs");
+    await fs.writeFile(
+      file,
+      `export default {
+        name: "pico",
+        engineDetectors: [{ name: "pico", detect: () => null }],
+        commands: [{ engine: "pico", createCommand: () => ${command} }],
+      };`,
+    );
+
+    return file;
+  };
+
+  it("loads every plugin that one --plugin names", async () => {
+    const other = path.join(workDir, "other.mjs");
+    await fs.writeFile(other, 'export default { name: "other" };');
+    const pico = await writeEnginePlugin(
+      '({ configureOptions: async (yargs) => yargs.option("cartridge", { describe: "Cartridge" }) })',
+    );
+
+    const { stdout } = await run("build", "--plugin", other, pico, "--engine", "pico", "--help");
+
+    expect(stdout).toContain("\nPico options:\n      --cartridge ");
+  }, 60_000);
+
+  it("lists the other engines when a plugin's engine cannot build", async () => {
+    const plugin = await writeEnginePlugin('{ throw new Error("Pico is a draft"); }');
+
+    const { code, stdout } = await run("build", "--help", "--plugin", plugin);
+
+    expect(stdout).toContain("  --engine unity\n");
+    expect(stdout).not.toContain("--engine pico");
+    expect(stdout).toContain("--containerOs");
+    expect(code).toBe(0);
+  }, 60_000);
+
+  it.each([
+    ["cannot build", '{ throw new Error("Pico is a draft"); }'],
+    ["cannot list its options", '({ configureOptions: async () => { throw new Error("Pico is a draft"); } })'],
+  ])(
+    "still helps when the engine asked for %s",
+    async (_, command) => {
+      const plugin = await writeEnginePlugin(command);
+
+      const { code, stdout } = await run("build", "--help", "--engine", "pico", "--plugin", plugin);
+
+      expect(stdout).toContain("Could not list the options of pico: Pico is a draft\n");
+      expect(stdout).toContain("--containerOs");
+      expect(code).toBe(0);
+    },
+    60_000,
+  );
+
+  it("names the variables that hold credentials, never what they hold", async () => {
+    await createUnityProject(".");
+    const names = [
+      "UNITY_EMAIL",
+      "UNITY_PASSWORD",
+      "UNITY_SERIAL",
+      "UNITY_LICENSE",
+      "UNITY_LICENSE_FILE",
+      "UNITY_LICENSING_SERVER",
+    ];
+    const env = Object.fromEntries(
+      names.flatMap((name) => [
+        [name, `held-by-${name}`],
+        [`GAME_CI_${name}`, `held-by-${name}`],
+      ]),
+    );
+
+    const { stdout, stderr } = await runWith(env, "build", "--help");
+
+    for (const name of names) expect(stdout).toContain(`[default: $${name}]`);
+    expect(stdout + stderr).not.toContain("held-by-");
+  }, 60_000);
+
+  it("keeps the options of an engine out of the general help", async () => {
+    await createUnityProject(".");
+
+    const { stdout } = await run("--help");
+
+    expect(stdout).not.toContain("--targetPlatform");
+    expect(stdout).not.toContain("Found in");
+  }, 60_000);
+});
+
+describe("Cli --version", () => {
+  let workDir: string;
+
+  beforeEach(async () => {
+    workDir = await fs.mkdtemp(path.join(os.tmpdir(), "game-ci-version-"));
+  });
+
+  afterEach(async () => {
+    await fs.rm(workDir, { recursive: true, force: true });
+  });
+
+  const run = (...args: string[]) =>
+    new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(process.execPath, ["run", path.join(process.cwd(), "src", "index.ts"), ...args], {
+        cwd: workDir,
+        env: { ...process.env, HOME: workDir, USERPROFILE: workDir },
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => (stdout += chunk));
+      child.stderr.on("data", (chunk) => (stderr += chunk));
+      child.on("error", reject);
+      child.on("close", (code) => resolve({ code, stdout, stderr }));
+    });
+
+  it.each(["--version", "build --version", "--version build"])(
+    "reports the version of the CLI for `%s`",
+    async (args) => {
+      const { code, stdout } = await run(...args.split(" "));
+
+      expect(stdout).toMatch(/^source checkout/);
+      expect(code).toBe(0);
+    },
+    60_000,
+  );
+
+  // The empty folder stops the build: reaching that error means it was attempted.
+  it.each(["--version 1.2.3", "--version=1.2.3"])(
+    "takes `%s` as the version of the build",
+    async (args) => {
+      const { code, stdout, stderr } = await run("build", "--versioningStrategy", "Custom", ...args.split(" "));
+
+      expect(stdout).not.toContain("source checkout");
+      expect(stderr).toContain("Engine not detected from projectPath");
+      expect(code).toBe(1);
+    },
+    60_000,
+  );
 });
 
 describe("Cli config profiles", () => {

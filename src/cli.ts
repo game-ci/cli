@@ -7,6 +7,8 @@ import { configureLogger } from "./middleware/logger-verbosity/index.ts";
 import { CommandFactory } from "./command/command-factory.ts";
 import { NonExistentCommand } from "./command/null/non-existent-command.ts";
 import { CliCommands } from "./cli-commands.ts";
+import { BuildHelp, type HelpProject } from "./build-help.ts";
+import { ProjectOptions } from "./command-options/project-options.ts";
 import { PluginRegistry } from "./plugin/plugin-registry.ts";
 import { PluginLoader } from "./plugin/plugin-loader.ts";
 import { unityPlugin } from "./plugin/builtin/unity-plugin.ts";
@@ -28,6 +30,27 @@ const loggingOptions = {
     default: false,
   },
   maxVerbose: { alias: "vvv", description: "Enable debug logging", type: "boolean", demandOption: false, default: false },
+} as const;
+
+const pluginOptions = {
+  plugin: {
+    description: "Load an external plugin from npm, a local path, github:<repo>, or executable:<path>",
+    type: "string",
+    array: true,
+  },
+  plugins: {
+    description: "Alias for --plugin to support config-driven plugin arrays",
+    type: "string",
+    array: true,
+  },
+} as const;
+
+const parserConfiguration = {
+  "dot-notation": false,
+  "duplicate-arguments-array": false,
+  "negation-prefix": false,
+  "strip-aliased": true,
+  "strip-dashed": true,
 } as const;
 
 export class Cli {
@@ -143,6 +166,11 @@ export class Cli {
   }
 
   private async loadPlugins() {
+    await this.loadBuiltInPlugins();
+    await this.loadRequestedPlugins(await this.getPreCommandOptions());
+  }
+
+  private async loadBuiltInPlugins() {
     await PluginRegistry.registerOnce(unityPlugin);
     await PluginRegistry.registerOnce(godotPlugin);
     await PluginRegistry.registerOnce(unrealPlugin);
@@ -207,8 +235,9 @@ export class Cli {
       await import("@game-ci/steam-workshop"),
       "@game-ci/steam-workshop",
     );
+  }
 
-    const options = await this.getPreCommandOptions();
+  private async loadRequestedPlugins(options: Record<string, unknown>) {
     const pluginSources = this.getPluginSources(options);
     if (pluginSources.length === 0) {
       return;
@@ -245,57 +274,109 @@ export class Cli {
   }
 
   private async configureLogger() {
-    await this.nonStrict(async () => {
-      this.yargs
-        .options(loggingOptions)
-        // The first parse is the one that answers --version; left to yargs, it
-        // reports package.json's version, which releases do not bump.
-        .version(CliBuild.describe(CliBuild.current()))
-        .middleware([configureLogger], true);
+    const request = await this.readRequest();
 
-      if (await this.isHelpRequested()) await this.describeCommands();
+    await this.nonStrict(async () => {
+      this.yargs.options(loggingOptions).middleware([configureLogger], true);
+
+      // The first parse is the one that answers --version; left to yargs, it
+      // reports package.json's version, which releases do not bump.
+      if (request.isBuildVersionGiven) this.yargs.version(false);
+      else this.yargs.version(CliBuild.describe(CliBuild.current()));
+
+      if (request.isHelp) await this.describeCommands(request.command);
 
       await this.yargs.default([{ logLevel: "placeholder" }, { logLevelName: "placeholder" }]).parseAsync();
     });
   }
 
   /** Reads the arguments the way yargs does, so `--help`, `help` and `--help=false` mean the same in both. */
-  private async isHelpRequested(): Promise<boolean> {
-    const { help, _: words } = await yargs(this.rawArgs)
+  private async readRequest(): Promise<{ command: string; isHelp: boolean; isBuildVersionGiven: boolean }> {
+    const {
+      help,
+      version,
+      _: [command = "", ...words],
+    } = await this.readArguments(this.rawArgs).string("version").parseAsync();
+
+    return {
+      command: String(command),
+      isHelp: Boolean(help) || [command, ...words].at(-1) === "help",
+      isBuildVersionGiven: Boolean(command && version),
+    };
+  }
+
+  /** A reader apart from `this.yargs`, which can only be asked once the commands are known. */
+  private readArguments(args: string[]) {
+    return yargs(args)
+      .parserConfiguration(parserConfiguration)
       .options(loggingOptions)
+      .options(pluginOptions)
       .boolean("help")
       .help(false)
-      .version(false)
-      .parseAsync();
-
-    return Boolean(help) || words.at(-1) === "help";
+      .version(false);
   }
 
   /**
    * The first parse answers a request for help, so it has to know the commands
    * by then. Every other run registers them after the plugins are loaded.
    */
-  private async describeCommands() {
+  private async describeCommands(command: string) {
     this.configureGlobalOptions();
     this.yargs
+      .parserConfiguration(parserConfiguration)
       .scriptName("game-ci")
       // yargs' ESM build wraps in the middle of a word.
       .wrap(null)
       .epilogue("for more information, find our manual at https://game.ci/docs/cli");
-    await new CliCommands(this.yargs as any, () => {}).registerAll();
+    await new CliCommands(this.yargs as any, async (yargs) => {
+      if (command === "build") await this.describeBuild(yargs);
+    }).registerAll();
+  }
+
+  private async describeBuild(yargs: YargsInstance) {
+    const { usage, description } = CliCommands.build;
+    const note = await this.addEngineOptions(yargs);
+
+    yargs.usage(`$0 ${usage}\n\n${description}${note && `\n\n${note}`}`);
+  }
+
+  private async addEngineOptions(yargs: YargsInstance): Promise<string> {
+    let project: HelpProject;
+    try {
+      project = await this.findProject();
+    } catch (error) {
+      return `Could not look for a project: ${(error as Error).message}`;
+    }
+
+    return BuildHelp.addEngineOptions(yargs, project);
+  }
+
+  /** Finds the project and its engine through the options that a build uses. */
+  private async findProject(): Promise<HelpProject> {
+    const args = this.rawArgs.at(-1) === "help" ? this.rawArgs.slice(0, -1) : this.rawArgs;
+    const read = () =>
+      this.readArguments(args)
+        .env("GAME_CI")
+        .config("config", (configPath: string) => this.loadConfig(configPath))
+        .exitProcess(false)
+        .fail(false);
+
+    const given = await read().parseAsync();
+    await this.loadBuiltInPlugins();
+    await this.loadRequestedPlugins(given);
+
+    const { projectPath, engine, engineVersion } = (await read()
+      .command(CliCommands.build.usage, false, (yargs) => ProjectOptions.configureEngine(yargs as YargsInstance))
+      .parseAsync()) as Record<string, string>;
+
+    return { path: projectPath, engine, engineVersion, isEngineGiven: Boolean(given.engine) };
   }
 
   protected configureGlobalSettings() {
     const defaultCanonicalPath = `${this.cliStorageCanonicalPath}/${this.configFileName}`;
 
     this.yargs
-      .parserConfiguration({
-        "dot-notation": false,
-        "duplicate-arguments-array": false,
-        "negation-prefix": false,
-        "strip-aliased": true,
-        "strip-dashed": true,
-      })
+      .parserConfiguration(parserConfiguration)
       .fail(Cli.handleFailure)
       .help(false) // Fixes broken `_handle` in yargs 17.0.0
       .version(false) // Fixes broken `_handle` in yargs 17.0.0
@@ -338,16 +419,7 @@ export class Cli {
   protected configureGlobalOptions() {
     const defaultAbsolutePath = `${this.cliStoragePath}/${this.configFileName}`;
     this.yargs
-      .option("plugin", {
-        description: "Load an external plugin from npm, a local path, github:<repo>, or executable:<path>",
-        type: "string",
-        array: true,
-      })
-      .option("plugins", {
-        description: "Alias for --plugin to support config-driven plugin arrays",
-        type: "string",
-        array: true,
-      })
+      .options(pluginOptions)
       .option("profile", {
         description: "Select a named build profile from the profiles: map in the config file",
         type: "string",
@@ -475,6 +547,8 @@ export class Cli {
 
   protected loadConfig(configPath: string) {
     let rootConfig: any;
+    // --help reads the config before there is a logger.
+    const isMaxVerbose = "log" in globalThis && log.isMaxVerbose;
 
     try {
       const { readFileSync } = require("node:fs");
@@ -486,11 +560,11 @@ export class Cli {
         // well before the options bag exists, so register straight from the
         // config block before logging it.
         SecretRedaction.registerFromOptions(rootConfig?.cliOptions);
-        if (log.isMaxVerbose) log.debug("jsonConfig", rootConfig?.cliOptions);
+        if (isMaxVerbose) log.debug("jsonConfig", rootConfig?.cliOptions);
       } catch {
         rootConfig = yaml.parse(configFile) as any;
         SecretRedaction.registerFromOptions(rootConfig?.cliOptions);
-        if (log.isMaxVerbose) log.debug("yamlConfig", rootConfig?.cliOptions);
+        if (isMaxVerbose) log.debug("yamlConfig", rootConfig?.cliOptions);
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {

@@ -11,6 +11,15 @@ export class ProjectOptions implements IOptions {
    * Note: keep this method to a minimum, as it is processed before showing the help message.
    */
   public static preConfigure(yargs: YargsInstance): void {
+    ProjectOptions.configureEngine(yargs);
+    yargs
+      .default('branch', '')
+      .hide('branch')
+      .middleware([vcsDetection], true);
+  }
+
+  /** The part that finds the project and its engine. */
+  public static configureEngine(yargs: YargsInstance): void {
     yargs
       .positional('projectPath', {
         describe: 'Path to the project',
@@ -29,10 +38,7 @@ export class ProjectOptions implements IOptions {
       .describe('engine', 'Engine of the project; detected when left out')
       .default('engineVersion', '')
       .describe('engineVersion', 'Version of the engine; detected when left out')
-      .middleware([engineDetection], true)
-      .default('branch', '')
-      .hide('branch')
-      .middleware([vcsDetection], true);
+      .middleware([engineDetection], true);
   }
 
   public static async configure(yargs: YargsInstance): Promise<void> {}

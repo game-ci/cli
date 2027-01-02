@@ -42,6 +42,7 @@ bun run start -- --help
 
 ```bash
 game-ci --help
+game-ci build --help # inside a project: its engine's options too
 game-ci build --engine unity --projectPath ./my-project
 game-ci orchestrate --providerStrategy local-docker
 ```

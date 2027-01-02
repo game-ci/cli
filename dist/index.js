@@ -266453,6 +266453,10 @@ var vcsDetection = async (argv) => {
 // src/command-options/project-options.ts
 class ProjectOptions {
   static preConfigure(yargs) {
+    ProjectOptions.configureEngine(yargs);
+    yargs.default("branch", "").hide("branch").middleware([vcsDetection], true);
+  }
+  static configureEngine(yargs) {
     yargs.positional("projectPath", {
       describe: "Path to the project",
       type: "string",
@@ -266463,13 +266467,14 @@ class ProjectOptions {
       if (homeDir === null)
         throw new Error("Could not determine home directory");
       return arg.replace(/^~/, homeDir).replace(/\/$/, "");
-    }).default("engine", "").describe("engine", "Engine of the project; detected when left out").default("engineVersion", "").describe("engineVersion", "Version of the engine; detected when left out").middleware([engineDetection], true).default("branch", "").hide("branch").middleware([vcsDetection], true);
+    }).default("engine", "").describe("engine", "Engine of the project; detected when left out").default("engineVersion", "").describe("engineVersion", "Version of the engine; detected when left out").middleware([engineDetection], true);
   }
   static async configure(yargs) {}
 }
 
 // src/cli-commands.ts
 class CliCommands {
+  static build = { usage: "build [projectPath]", description: "Builds a given project" };
   yargs;
   register;
   constructor(yargs, register) {
@@ -266509,9 +266514,10 @@ class CliCommands {
     });
   }
   async buildCommand() {
-    await this.yargs.command("build [projectPath]", "Builds a given project", async (yargs) => {
+    const { usage, description } = CliCommands.build;
+    await this.yargs.command(usage, description, async (yargs) => {
       ProjectOptions.preConfigure(yargs);
-      this.register(yargs);
+      await this.register(yargs);
     });
   }
   async activateCommand() {
@@ -266584,6 +266590,54 @@ class CliCommands {
     });
   }
 }
+
+// src/command-options/option-group.ts
+var ungroupedOptions = (yargs) => {
+  const { key: names, alias } = yargs.getOptions();
+  const grouped = Object.values(yargs.getGroups()).flat();
+  const aliases = Object.values(alias).flat();
+  return Object.keys(names).filter((name) => !grouped.includes(name) && !aliases.includes(name));
+};
+var configureOptionGroup = async (title, yargs, configure) => {
+  const before = ungroupedOptions(yargs);
+  await configure(yargs);
+  const added = ungroupedOptions(yargs).filter((name) => !before.includes(name));
+  if (added.length > 0)
+    yargs.group(added, title);
+};
+
+// src/build-help.ts
+var createBuildCommand = (engine) => PluginRegistry.createCommand(engine, "build", []);
+var canBuild = (engine) => {
+  try {
+    return createBuildCommand(engine) !== null;
+  } catch {
+    return false;
+  }
+};
+var capitalise = (name) => name.charAt(0).toUpperCase() + name.slice(1);
+var nameFolder = (path) => path === "." ? "this folder" : path;
+var listEngines = (reason) => [
+  `${reason} To see the options of an engine, add one of:`,
+  ...PluginRegistry.getRegisteredEngines().filter(canBuild).map((engine) => `  --engine ${engine}`)
+].join(`
+`);
+var describeFound = ({ path, engine, engineVersion }) => `Found in ${nameFolder(path)}: --engine ${engine}${engineVersion ? ` --engineVersion ${engineVersion}` : ""}`;
+var BuildHelp = {
+  addEngineOptions: async (yargs, project) => {
+    const { path, engine, isEngineGiven } = project;
+    try {
+      const command = createBuildCommand(engine);
+      if (!command) {
+        return listEngines(isEngineGiven ? `No engine "${engine}".` : `No project found in ${nameFolder(path)}.`);
+      }
+      await configureOptionGroup(`${capitalise(engine)} options:`, yargs, (yargs) => command.configureOptions(yargs));
+    } catch (error) {
+      return `Could not list the options of ${engine}: ${error.message}`;
+    }
+    return isEngineGiven ? "" : describeFound(project);
+  }
+};
 
 // src/plugin/cli-protocol-plugin.ts
 var DEFAULT_TIMEOUT_MS = 300000;
@@ -268619,42 +268673,48 @@ class UnityOptions {
         description: "Email address for your Unity account",
         type: "string",
         demandOption: false,
-        default: process.env.UNITY_EMAIL || ""
+        default: process.env.UNITY_EMAIL || "",
+        defaultDescription: "$UNITY_EMAIL"
       },
       unityPassword: {
         alias: "p",
         description: "Password for your Unity account",
         type: "string",
         demandOption: false,
-        default: process.env.UNITY_PASSWORD || ""
+        default: process.env.UNITY_PASSWORD || "",
+        defaultDescription: "$UNITY_PASSWORD"
       },
       unitySerial: {
         alias: "s",
         description: "Serial number identifying a pro-license seat",
         type: "string",
         demandOption: false,
-        default: process.env.UNITY_SERIAL || ""
+        default: process.env.UNITY_SERIAL || "",
+        defaultDescription: "$UNITY_SERIAL"
       },
       unityLicense: {
         alias: "l",
         description: "Contents of, or path to your Unity License File (.ulf)",
         type: "string",
         demandOption: false,
-        default: process.env.UNITY_LICENSE || ""
+        default: process.env.UNITY_LICENSE || "",
+        defaultDescription: "$UNITY_LICENSE"
       },
       unityLicenseFile: {
         alias: "lf",
         description: "Path to a Unity License File (.ulf) on the host filesystem",
         type: "string",
         demandOption: false,
-        default: process.env.UNITY_LICENSE_FILE || ""
+        default: process.env.UNITY_LICENSE_FILE || "",
+        defaultDescription: "$UNITY_LICENSE_FILE"
       },
       unityLicensingServer: {
         alias: "ls",
         description: "Licensing server to use for Unity activation",
         type: "string",
         demandOption: false,
-        default: process.env.UNITY_LICENSING_SERVER || ""
+        default: process.env.UNITY_LICENSING_SERVER || "",
+        defaultDescription: "$UNITY_LICENSING_SERVER"
       },
       unityLicensingToolset: {
         alias: "lt",
@@ -268707,7 +268767,7 @@ class UnityOptions {
           For more information see https://game.ci/docs/docker/versions`,
       type: "string"
     }).option("usymUploadAuthToken", {
-      description: "<missing description>",
+      description: "Token that uploads debug symbols to Unity Cloud Diagnostics.",
       type: "string",
       demandOption: false,
       default: ""
@@ -268799,6 +268859,7 @@ var buildVersioning = async (argv) => {
 
 // src/command-options/versioning-options.ts
 class VersioningOptions {
+  static title = "Versioning options:";
   static async configure(yargs) {
     yargs.option("versioningStrategy", {
       description: "Versioning strategy",
@@ -268806,6 +268867,7 @@ class VersioningOptions {
       demandOption: false,
       default: VersioningStrategy.Semantic
     }).option("version", {
+      group: VersioningOptions.title,
       description: String.dedent`
           Custom version to use for the build.
           Only used when versioningStrategy is set to Custom`,
@@ -268821,7 +268883,7 @@ class VersioningOptions {
       type: "boolean",
       demandOption: false,
       default: false
-    }).default("buildVersion", "placeholder").middleware([buildVersioning]);
+    }).default("buildVersion", "placeholder").hide("buildVersion").middleware([buildVersioning]);
   }
 }
 
@@ -268847,7 +268909,7 @@ function defaultDockerMemoryLimit() {
 
 class BuildOptions {
   static configure(yargs) {
-    yargs.demandOption("targetPlatform", "Target platform is mandatory for builds").option("buildName", {
+    yargs.option("buildName", {
       description: "Name of the build (defaults to targetPlatform name)",
       type: "string",
       demandOption: false,
@@ -268858,7 +268920,7 @@ class BuildOptions {
       type: "string",
       demandOption: false,
       default: "build"
-    }).default("buildPath", "").default("buildFile", "").middleware((argv) => {
+    }).default("buildPath", "").hide("buildPath").default("buildFile", "").hide("buildFile").middleware((argv) => {
       const { buildName, buildsPath, targetPlatform, androidAppBundle, androidExportType, linux64RemoveExecutableExtension } = argv;
       const resolvedBuildName = buildName || targetPlatform;
       const resolvedAndroidExportType = androidExportType || (androidAppBundle ? "androidAppBundle" : "androidPackage");
@@ -269093,7 +269155,7 @@ class AndroidOptions {
       type: "number",
       demandOption: false,
       default: ""
-    }).default("androidSdkManagerParameters", "").middleware([AndroidOptions.determineSdkManagerParameters]);
+    }).default("androidSdkManagerParameters", "").hide("androidSdkManagerParameters").middleware([AndroidOptions.determineSdkManagerParameters]);
   }
   static determineSdkManagerParameters(argv) {
     const { androidTargetSdkVersion } = argv;
@@ -269341,11 +269403,11 @@ class UnityBuildCommand extends CommandBase {
   }
   async configureOptions(yargs) {
     await ProjectOptions.configure(yargs);
-    await UnityOptions.configure(yargs);
-    await VersioningOptions.configure(yargs);
-    await BuildOptions.configure(yargs);
-    await AndroidOptions.configure(yargs);
-    await UnityLogsOptions.configure(yargs);
+    await configureOptionGroup("Unity options:", yargs, UnityOptions.configure);
+    await configureOptionGroup(VersioningOptions.title, yargs, VersioningOptions.configure);
+    await configureOptionGroup("Build options:", yargs, BuildOptions.configure);
+    await configureOptionGroup("Android options:", yargs, AndroidOptions.configure);
+    await configureOptionGroup("Unity log options:", yargs, UnityLogsOptions.configure);
   }
 }
 
@@ -270542,7 +270604,11 @@ class RobloxCommand extends CommandBase {
     if (this.operation !== "deploy")
       await ProjectOptions.configure(yargs);
     if (this.operation === "build") {
-      yargs.option("output-path", { type: "string", default: "build/place.rbxl" });
+      yargs.option("output-path", {
+        describe: "Path of the place file to build",
+        type: "string",
+        default: "build/place.rbxl"
+      });
     }
     if (this.operation === "test" || this.operation === "deploy") {
       yargs.option("universe-id", { type: "string", demandOption: true });
@@ -270757,6 +270823,25 @@ var loggingOptions = {
   },
   maxVerbose: { alias: "vvv", description: "Enable debug logging", type: "boolean", demandOption: false, default: false }
 };
+var pluginOptions = {
+  plugin: {
+    description: "Load an external plugin from npm, a local path, github:<repo>, or executable:<path>",
+    type: "string",
+    array: true
+  },
+  plugins: {
+    description: "Alias for --plugin to support config-driven plugin arrays",
+    type: "string",
+    array: true
+  }
+};
+var parserConfiguration = {
+  "dot-notation": false,
+  "duplicate-arguments-array": false,
+  "negation-prefix": false,
+  "strip-aliased": true,
+  "strip-dashed": true
+};
 
 class Cli2 {
   yargs;
@@ -270828,6 +270913,10 @@ class Cli2 {
     return this.rawArgs[index + 1]?.toLowerCase();
   }
   async loadPlugins() {
+    await this.loadBuiltInPlugins();
+    await this.loadRequestedPlugins(await this.getPreCommandOptions());
+  }
+  async loadBuiltInPlugins() {
     await PluginRegistry.registerOnce(unityPlugin);
     await PluginRegistry.registerOnce(godotPlugin);
     await PluginRegistry.registerOnce(unrealPlugin);
@@ -270846,7 +270935,8 @@ class Cli2 {
     await PluginLoader.loadModule(await Promise.resolve().then(() => (init_src6(), exports_src6)), "@game-ci/pseudo-localization");
     await PluginLoader.loadModule(await Promise.resolve().then(() => (init_src7(), exports_src7)), "@game-ci/code-signing");
     await PluginLoader.loadModule(await Promise.resolve().then(() => (init_src8(), exports_src8)), "@game-ci/steam-workshop");
-    const options = await this.getPreCommandOptions();
+  }
+  async loadRequestedPlugins(options) {
     const pluginSources = this.getPluginSources(options);
     if (pluginSources.length === 0) {
       return;
@@ -270875,43 +270965,75 @@ class Cli2 {
     };
   }
   async configureLogger() {
+    const request = await this.readRequest();
     await this.nonStrict(async () => {
-      this.yargs.options(loggingOptions).version(CliBuild.describe(CliBuild.current())).middleware([configureLogger2], true);
-      if (await this.isHelpRequested())
-        await this.describeCommands();
+      this.yargs.options(loggingOptions).middleware([configureLogger2], true);
+      if (request.isBuildVersionGiven)
+        this.yargs.version(false);
+      else
+        this.yargs.version(CliBuild.describe(CliBuild.current()));
+      if (request.isHelp)
+        await this.describeCommands(request.command);
       await this.yargs.default([{ logLevel: "placeholder" }, { logLevelName: "placeholder" }]).parseAsync();
     });
   }
-  async isHelpRequested() {
-    const { help, _: words } = await yargs_default(this.rawArgs).options(loggingOptions).boolean("help").help(false).version(false).parseAsync();
-    return Boolean(help) || words.at(-1) === "help";
+  async readRequest() {
+    const {
+      help,
+      version,
+      _: [command = "", ...words]
+    } = await this.readArguments(this.rawArgs).string("version").parseAsync();
+    return {
+      command: String(command),
+      isHelp: Boolean(help) || [command, ...words].at(-1) === "help",
+      isBuildVersionGiven: Boolean(command && version)
+    };
   }
-  async describeCommands() {
+  readArguments(args) {
+    return yargs_default(args).parserConfiguration(parserConfiguration).options(loggingOptions).options(pluginOptions).boolean("help").help(false).version(false);
+  }
+  async describeCommands(command) {
     this.configureGlobalOptions();
-    this.yargs.scriptName("game-ci").wrap(null).epilogue("for more information, find our manual at https://game.ci/docs/cli");
-    await new CliCommands(this.yargs, () => {}).registerAll();
+    this.yargs.parserConfiguration(parserConfiguration).scriptName("game-ci").wrap(null).epilogue("for more information, find our manual at https://game.ci/docs/cli");
+    await new CliCommands(this.yargs, async (yargs) => {
+      if (command === "build")
+        await this.describeBuild(yargs);
+    }).registerAll();
+  }
+  async describeBuild(yargs) {
+    const { usage, description } = CliCommands.build;
+    const note = await this.addEngineOptions(yargs);
+    yargs.usage(`$0 ${usage}
+
+${description}${note && `
+
+${note}`}`);
+  }
+  async addEngineOptions(yargs) {
+    let project;
+    try {
+      project = await this.findProject();
+    } catch (error) {
+      return `Could not look for a project: ${error.message}`;
+    }
+    return BuildHelp.addEngineOptions(yargs, project);
+  }
+  async findProject() {
+    const args = this.rawArgs.at(-1) === "help" ? this.rawArgs.slice(0, -1) : this.rawArgs;
+    const read = () => this.readArguments(args).env("GAME_CI").config("config", (configPath) => this.loadConfig(configPath)).exitProcess(false).fail(false);
+    const given = await read().parseAsync();
+    await this.loadBuiltInPlugins();
+    await this.loadRequestedPlugins(given);
+    const { projectPath, engine, engineVersion } = await read().command(CliCommands.build.usage, false, (yargs) => ProjectOptions.configureEngine(yargs)).parseAsync();
+    return { path: projectPath, engine, engineVersion, isEngineGiven: Boolean(given.engine) };
   }
   configureGlobalSettings() {
     const defaultCanonicalPath = `${this.cliStorageCanonicalPath}/${this.configFileName}`;
-    this.yargs.parserConfiguration({
-      "dot-notation": false,
-      "duplicate-arguments-array": false,
-      "negation-prefix": false,
-      "strip-aliased": true,
-      "strip-dashed": true
-    }).fail(Cli2.handleFailure).help(false).version(false).showHelpOnFail(false).middleware([]).exitProcess(true).strict(true).env("GAME_CI");
+    this.yargs.parserConfiguration(parserConfiguration).fail(Cli2.handleFailure).help(false).version(false).showHelpOnFail(false).middleware([]).exitProcess(true).strict(true).env("GAME_CI");
   }
   configureGlobalOptions() {
     const defaultAbsolutePath = `${this.cliStoragePath}/${this.configFileName}`;
-    this.yargs.option("plugin", {
-      description: "Load an external plugin from npm, a local path, github:<repo>, or executable:<path>",
-      type: "string",
-      array: true
-    }).option("plugins", {
-      description: "Alias for --plugin to support config-driven plugin arrays",
-      type: "string",
-      array: true
-    }).option("profile", {
+    this.yargs.options(pluginOptions).option("profile", {
       description: "Select a named build profile from the profiles: map in the config file",
       type: "string",
       demandOption: false
@@ -270991,18 +271113,19 @@ class Cli2 {
   }
   loadConfig(configPath) {
     let rootConfig;
+    const isMaxVerbose = "log" in globalThis && log.isMaxVerbose;
     try {
       const { readFileSync } = __require("node:fs");
       const configFile = readFileSync(configPath, "utf-8");
       try {
         rootConfig = JSON.parse(configFile);
         SecretRedaction.registerFromOptions(rootConfig?.cliOptions);
-        if (log.isMaxVerbose)
+        if (isMaxVerbose)
           log.debug("jsonConfig", rootConfig?.cliOptions);
       } catch {
         rootConfig = exports_dist.parse(configFile);
         SecretRedaction.registerFromOptions(rootConfig?.cliOptions);
-        if (log.isMaxVerbose)
+        if (isMaxVerbose)
           log.debug("yamlConfig", rootConfig?.cliOptions);
       }
     } catch (error) {
